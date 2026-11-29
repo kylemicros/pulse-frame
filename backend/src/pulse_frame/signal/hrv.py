@@ -1,8 +1,10 @@
 import math
+from bisect import bisect_left
 from collections import defaultdict, deque
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
-from itertools import pairwise
+from dataclasses import dataclass, field, replace
+from itertools import islice, pairwise
+from typing import Self
 
 import numpy as np
 from numpy.typing import NDArray
@@ -18,17 +20,24 @@ from pulse_frame.signal.beats import (
     near_flagged_sample,
     rate_band,
     rate_guided_beats,
+    region_snrs_db,
+    region_weights,
+    timing_pulse,
 )
 from pulse_frame.signal.checks import (
     check_region_colour,
+    check_region_weights,
     check_sample_rate,
     check_timestamp,
     check_tracker_sample_rate,
 )
 from pulse_frame.signal.cross import (
+    FULL_SUBHARMONIC_LIMIT,
+    CrossEstimate,
     band_peak_index,
     estimate_cross_rate,
     parabolic_peak_hz,
+    phase_lock,
     region_spectra,
     unit_variance,
 )
@@ -67,6 +76,13 @@ FALLBACK_HIGH_HZ = 3.5
 HALF_RATE_SHARE = 0.2
 PLAUSIBLE_PERIOD_SHARES = (0.6, 1.4)
 READING_FLOOR_DB = 3.0
+STALE_WEIGHTS_MS = 2.0 * ANALYSIS_MS
+DOUBLED_LOCK_LIMIT = 0.40
+LOCK_HARMONIC_HALF_WIDTH_HZ = 0.6
+LOCK_HALF_RATE_HALF_WIDTH_HZ = 0.3
+LOCK_SPAN_MS = 60_000.0
+LOCK_BUFFER_MS = LOCK_SPAN_MS + UPDATE_INTERVAL_MS
+NO_REGION_SNRS = (-math.inf,) * REGION_COUNT
 OUTRANKED_BY_LOW_QUALITY: frozenset[IntervalFlag] = frozenset(
     ("ok", *REJECTION_ORDER[REJECTION_ORDER.index("low_quality") + 1 :])
 )
@@ -87,20 +103,29 @@ NO_HRV = HrvReading(rmssd_ms=None, sdnn_ms=None)
 class WindowCheck:
     t_ms: float
     snr_db: float
+    doubled: bool = False
 
     @property
     def under_floor(self) -> bool:
-        return self.snr_db < SNR_FLOOR_DB
+        return not self.doubled and self.snr_db < SNR_FLOOR_DB
 
     @property
     def measured(self) -> bool:
         return math.isfinite(self.snr_db)
 
+    @property
+    def reading_db(self) -> float:
+        return -math.inf if self.doubled else self.snr_db
+
+    @property
+    def clears_reading(self) -> bool:
+        return self.reading_db >= READING_FLOOR_DB
+
 
 def clears_reading_floor(checks: Sequence[WindowCheck]) -> bool:
     if not checks:
         return False
-    return float(np.median([check.snr_db for check in checks])) >= READING_FLOOR_DB
+    return float(np.median([check.reading_db for check in checks])) >= READING_FLOOR_DB
 
 
 def checks_between(
@@ -241,10 +266,37 @@ class SegmentBeats:
     beats_ms: NDArray[np.float64]
     period_ms: float
     snr_db: float
+    doubled: bool = False
+    unverified: bool = False
+    region_snrs_db: tuple[float, ...] = NO_REGION_SNRS
+    held_beats_ms: NDArray[np.float64] = field(default_factory=lambda: np.empty(0))
 
     @property
     def is_open(self) -> bool:
         return math.isinf(self.last_ms)
+
+    @property
+    def rate_hz(self) -> float:
+        return 1000.0 / self.period_ms
+
+    def blocked(self) -> Self:
+        return replace(
+            self,
+            beats_ms=np.empty(0),
+            doubled=True,
+            unverified=False,
+            held_beats_ms=np.empty(0),
+        )
+
+    def released(self) -> Self:
+        beats = self.held_beats_ms if self.doubled else self.beats_ms
+        return replace(
+            self,
+            beats_ms=beats,
+            doubled=False,
+            unverified=False,
+            held_beats_ms=np.empty(0),
+        )
 
 
 class HrvTracker:
@@ -252,7 +304,7 @@ class HrvTracker:
         check_sample_rate(fs_hz)
         check_tracker_sample_rate(fs_hz, PASS_LOW_HZ, PASS_HIGH_HZ)
         self._fs_hz = fs_hz
-        capacity = math.ceil(ANALYSIS_MS / 1000.0 * MAX_INPUT_FPS) + 1
+        capacity = math.ceil(LOCK_BUFFER_MS / 1000.0 * MAX_INPUT_FPS) + 1
         self._times: deque[float] = deque(maxlen=capacity)
         self._colours: deque[tuple[float, ...]] = deque(maxlen=capacity)
         self._moving: deque[bool] = deque(maxlen=capacity)
@@ -261,6 +313,7 @@ class HrvTracker:
         self._committed: deque[Interval] = deque()
         self._pending: list[Interval] = []
         self._checks: deque[WindowCheck] = deque()
+        self._region_snrs: deque[tuple[float, tuple[float, ...]]] = deque()
         self._next_update_ms: float | None = None
 
     def add(
@@ -281,7 +334,7 @@ class HrvTracker:
         )
         self._moving.append(moving)
         self._low.append(low_quality)
-        self._drop_older_than_analysis()
+        self._drop_old_samples()
         if self._next_update_ms is None:
             self._next_update_ms = timestamp_ms + UPDATE_INTERVAL_MS
         elif timestamp_ms >= self._next_update_ms:
@@ -308,25 +361,53 @@ class HrvTracker:
         newest_ms = self._times[-1] if self._times else None
         return hrv_reading(self.intervals(), newest_ms, self.window_checks())
 
-    def _drop_older_than_analysis(self) -> None:
-        oldest_allowed = self._times[-1] - ANALYSIS_MS
+    def region_weights(self) -> NDArray[np.float64]:
+        return region_weights(np.array(self._earlier_region_snrs()))
+
+    def buffered_samples(self) -> int:
+        return len(self._times)
+
+    def _earlier_region_snrs(self) -> tuple[float, ...]:
+        if self._times and self._region_snrs:
+            ended_ms, snrs = self._region_snrs[0]
+            if 0.0 < self._times[self._analysis_start()] - ended_ms <= STALE_WEIGHTS_MS:
+                return snrs
+        return NO_REGION_SNRS
+
+    def _analysis_start(self) -> int:
+        return bisect_left(self._times, self._times[-1] - ANALYSIS_MS)
+
+    def _drop_old_samples(self) -> None:
+        oldest_allowed = self._times[-1] - LOCK_BUFFER_MS
         while self._times[0] < oldest_allowed:
             self._times.popleft()
             self._colours.popleft()
             self._moving.popleft()
             self._low.popleft()
-        while self._beats and self._beats[0] < self._times[0]:
+        analysis_first_ms = self._times[self._analysis_start()]
+        while self._beats and self._beats[0] < analysis_first_ms:
             self._beats.popleft()
         oldest_kept = self._times[-1] - WINDOW_MS
         while self._committed and self._committed[0].start_ms < oldest_kept:
             self._committed.popleft()
         while self._checks and self._checks[0].t_ms < oldest_kept:
             self._checks.popleft()
+        while (
+            len(self._region_snrs) > 1 and self._region_snrs[1][0] < analysis_first_ms
+        ):
+            self._region_snrs.popleft()
 
     def _update(self) -> None:
-        times = np.array(self._times)
+        start = self._analysis_start()
+        times = np.array(list(islice(self._times, start, None)))
+        colours = np.array(list(islice(self._colours, start, None)))
         known = list(self._beats)
-        segments = segment_beats(times, np.array(self._colours), self._fs_hz)
+        segments = [
+            self._verified(segment)
+            for segment in segment_beats(
+                times, colours, self._fs_hz, weights=self.region_weights()
+            )
+        ]
         self._record_checks(float(times[-1]), segments)
         found = np.concatenate([np.empty(0), *(s.beats_ms for s in segments)])
         if known:
@@ -335,8 +416,8 @@ class HrvTracker:
         labelled = label_intervals(
             np.array([*known, *found]),
             sample_times_ms=times,
-            moving=np.array(self._moving),
-            low_quality=np.array(self._low),
+            moving=np.array(list(islice(self._moving, start, None))),
+            low_quality=np.array(list(islice(self._low, start, None))),
             stable_until_ms=stable_until_ms,
         )
         fresh = flag_implausible(labelled[max(len(known) - 1, 0) :], segments)
@@ -347,7 +428,24 @@ class HrvTracker:
     def _record_checks(self, newest_ms: float, segments: list[SegmentBeats]) -> None:
         for segment in segments:
             if segment.is_open:
-                self._checks.append(WindowCheck(t_ms=newest_ms, snr_db=segment.snr_db))
+                self._checks.append(
+                    WindowCheck(
+                        t_ms=newest_ms, snr_db=segment.snr_db, doubled=segment.doubled
+                    )
+                )
+                self._region_snrs.append((newest_ms, segment.region_snrs_db))
+
+    def _verified(self, segment: SegmentBeats) -> SegmentBeats:
+        if not segment.unverified:
+            return segment
+        if segment.is_open and holds_true_rate(
+            np.array(self._times),
+            np.array(self._colours),
+            segment.rate_hz,
+            self._fs_hz,
+        ):
+            return segment.released()
+        return segment.blocked()
 
     def _commit(self, settled: list[Interval]) -> None:
         for interval in settled:
@@ -374,8 +472,15 @@ def low_quality_near(intervals: list[Interval], sample_ms: float) -> list[Interv
 
 
 def segment_beats(
-    times: NDArray[np.float64], colours: NDArray[np.float64], fs_hz: float
+    times: NDArray[np.float64],
+    colours: NDArray[np.float64],
+    fs_hz: float,
+    weights: NDArray[np.float64] | None = None,
 ) -> list[SegmentBeats]:
+    shares = np.full(REGION_COUNT, 1.0 / REGION_COUNT)
+    if weights is not None:
+        shares = np.asarray(weights, dtype=np.float64)
+        check_region_weights(shares, REGION_COUNT)
     breaks = np.flatnonzero(np.diff(times) > MAX_GAP_MS) + 1
     bounds = list(pairwise([0, *breaks.tolist(), times.size]))
     segments: list[SegmentBeats] = []
@@ -387,32 +492,63 @@ def segment_beats(
         if pulses is None:
             continue
         grid, regions = pulses
-        agreeing = agreeing_regions(regions, beat_rate_hz(regions, fs_hz), fs_hz)
-        rate_hz = beat_rate_hz(agreeing, fs_hz)
+        first_rate_hz = beat_rate_hz(regions, fs_hz)
+        kept = agreeing_mask(regions, first_rate_hz, fs_hz)
+        agreeing = regions[kept]
+        guess = rate_with_estimate(agreeing, fs_hz)
+        rate_hz = guess.rate_hz
         snr_db = cross_region_snr_db(agreeing, rate_hz, fs_hz)
-        beats = (
-            rate_guided_beats(grid, agreeing.mean(axis=0), rate_hz, fs_hz)
-            if snr_db >= SNR_FLOOR_DB
-            else np.empty(0)
-        )
+        cleared = snr_db >= SNR_FLOOR_DB
+        doubled = cleared and guess.doubled
+        beats = np.empty(0)
+        if cleared:
+            beats = rate_guided_beats(
+                grid,
+                timing_pulse(agreeing, kept_shares(shares, kept), rate_hz, fs_hz),
+                rate_hz,
+                fs_hz,
+            )
         closed = number < len(bounds) - 1
         first_ms = float(span[0]) + EDGE_MS
         last_ms = float(span[-1]) - EDGE_MS if closed else math.inf
+        inside = beats[(beats >= first_ms) & (beats <= last_ms)]
         segments.append(
             SegmentBeats(
                 first_ms=first_ms,
                 last_ms=last_ms,
-                beats_ms=beats[(beats >= first_ms) & (beats <= last_ms)],
+                beats_ms=np.empty(0) if doubled else inside,
                 period_ms=1000.0 / rate_hz,
                 snr_db=snr_db,
+                doubled=doubled,
+                unverified=cleared and guess.half_in_search,
+                held_beats_ms=inside if doubled else np.empty(0),
+                region_snrs_db=NO_REGION_SNRS
+                if closed
+                else tuple(region_snrs_db(regions, first_rate_hz, fs_hz).tolist()),
             )
         )
     return segments
 
 
+def kept_shares(
+    shares: NDArray[np.float64], kept: NDArray[np.bool_]
+) -> NDArray[np.float64]:
+    chosen = shares[kept]
+    total = float(chosen.sum())
+    if total <= 0.0:
+        return np.full(chosen.size, 1.0 / chosen.size)
+    return chosen / total
+
+
 def agreeing_regions(
     regions: NDArray[np.float64], rate_hz: float, fs_hz: float = 30.0
 ) -> NDArray[np.float64]:
+    return regions[agreeing_mask(regions, rate_hz, fs_hz)]
+
+
+def agreeing_mask(
+    regions: NDArray[np.float64], rate_hz: float, fs_hz: float = 30.0
+) -> NDArray[np.bool_]:
     banded = np.stack([rate_band(region, rate_hz, fs_hz) for region in regions])
     agrees = np.array(
         [
@@ -422,8 +558,8 @@ def agreeing_regions(
         ]
     )
     if np.count_nonzero(agrees) < MIN_KEPT_REGIONS:
-        return regions
-    return regions[agrees]
+        return np.ones(regions.shape[0], dtype=np.bool_)
+    return agrees
 
 
 def correlation(first: NDArray[np.float64], second: NDArray[np.float64]) -> float:
@@ -432,13 +568,61 @@ def correlation(first: NDArray[np.float64], second: NDArray[np.float64]) -> floa
 
 
 def beat_rate_hz(regions: NDArray[np.float64], fs_hz: float) -> float:
+    return rate_with_estimate(regions, fs_hz).rate_hz
+
+
+@dataclass(frozen=True)
+class RateGuess:
+    rate_hz: float
+    estimate: CrossEstimate | None
+
+    @property
+    def half_in_search(self) -> bool:
+        return self.rate_hz / 2.0 >= SEARCH_LOW_HZ
+
+    @property
+    def doubled(self) -> bool:
+        return (
+            self.half_in_search
+            and self.estimate is not None
+            and not self.estimate.is_unambiguous(FULL_SUBHARMONIC_LIMIT)
+        )
+
+
+def holds_true_rate(
+    times: NDArray[np.float64],
+    colours: NDArray[np.float64],
+    rate_hz: float,
+    fs_hz: float,
+) -> bool:
+    newest_ms = float(times[-1])
+    if newest_ms - float(times[0]) < LOCK_SPAN_MS:
+        return False
+    inside = times >= newest_ms - LOCK_SPAN_MS
+    span = times[inside]
+    starts_late = float(span[0]) - (newest_ms - LOCK_SPAN_MS) > MAX_GAP_MS
+    if starts_late or np.any(np.diff(span) > MAX_GAP_MS):
+        return False
+    pulses = region_pulses(span, colours[inside], fs_hz)
+    if pulses is None:
+        return False
+    agreeing = agreeing_regions(pulses[1], rate_hz, fs_hz)
+    lock = phase_lock(
+        agreeing,
+        fs_hz,
+        rate_hz,
+        harmonic_half_width_hz=LOCK_HARMONIC_HALF_WIDTH_HZ,
+        half_rate_half_width_hz=LOCK_HALF_RATE_HALF_WIDTH_HZ,
+    )
+    return lock < DOUBLED_LOCK_LIMIT
+
+
+def rate_with_estimate(regions: NDArray[np.float64], fs_hz: float) -> RateGuess:
     fallback_hz = spectral_rate_hz(regions.mean(axis=0), fs_hz)
     estimate = estimate_cross_rate(regions, fs_hz)
-    if estimate is None:
-        return fallback_hz
-    if fallback_hz < SEARCH_LOW_HZ and estimate.flank:
-        return fallback_hz
-    return estimate.bpm / 60.0
+    if estimate is None or (fallback_hz < SEARCH_LOW_HZ and estimate.flank):
+        return RateGuess(fallback_hz, None)
+    return RateGuess(estimate.bpm / 60.0, estimate)
 
 
 def spectral_rate_hz(pulse: NDArray[np.float64], fs_hz: float) -> float:

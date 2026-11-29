@@ -5,11 +5,19 @@ import pytest
 from numpy.typing import NDArray
 
 from pulse_frame.signal.errors import SignalError
-from pulse_frame.signal.filters import bandpass
+from pulse_frame.signal.filters import bandpass, highpass, highpass_sections
 
 FS_HZ = 30.0
 DURATION_S = 30.0
 EDGE_S = 5.0
+BAD_CUTOFFS_HZ = {
+    "nan": math.nan,
+    "infinite": math.inf,
+    "zero": 0.0,
+    "negative": -1.0,
+    "at_half_the_rate": FS_HZ / 2.0,
+    "over_half_the_rate": FS_HZ,
+}
 
 
 def sine(freq_hz: float) -> NDArray[np.float64]:
@@ -96,3 +104,25 @@ def test_signal_that_is_not_one_dimensional_and_finite_raises_bad_values(
     assert caught.value.code == "BAD_VALUES"
     assert caught.value.message
     assert caught.value.action
+
+
+@pytest.mark.parametrize(
+    "cutoff_hz", list(BAD_CUTOFFS_HZ.values()), ids=list(BAD_CUTOFFS_HZ)
+)
+def test_highpass_with_a_bad_cutoff_raises_bad_band(cutoff_hz: float) -> None:
+    with pytest.raises(SignalError) as caught:
+        highpass(sine(1.2), FS_HZ, cutoff_hz)
+
+    assert caught.value.code == "BAD_BAND"
+    assert caught.value.message
+    assert caught.value.action
+
+
+@pytest.mark.parametrize(
+    "cutoff_hz", list(BAD_CUTOFFS_HZ.values()), ids=list(BAD_CUTOFFS_HZ)
+)
+def test_highpass_sections_with_a_bad_cutoff_raise_bad_band(cutoff_hz: float) -> None:
+    with pytest.raises(SignalError) as caught:
+        highpass_sections(FS_HZ, cutoff_hz)
+
+    assert caught.value.code == "BAD_BAND"

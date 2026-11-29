@@ -212,7 +212,7 @@ def is_unmeasured(check: WindowCheck) -> bool:
 
 
 def is_measured_under_reading_floor(check: WindowCheck) -> bool:
-    return check.measured and check.snr_db < READING_FLOOR_DB
+    return check.measured and check.reading_db < READING_FLOOR_DB
 
 
 def face_left_view(checks: Sequence[WindowCheck]) -> bool:
@@ -222,7 +222,7 @@ def face_left_view(checks: Sequence[WindowCheck]) -> bool:
 
 
 def clear_percent(checks: Sequence[WindowCheck]) -> float:
-    clear = sum(1 for check in checks if check.snr_db >= READING_FLOOR_DB)
+    clear = sum(1 for check in checks if check.clears_reading)
     return 100.0 * clear / len(checks)
 
 

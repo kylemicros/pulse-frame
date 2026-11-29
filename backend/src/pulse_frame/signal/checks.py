@@ -38,6 +38,16 @@ def check_band(fs_hz: float, low_hz: float, high_hz: float) -> None:
         )
 
 
+def check_cutoff(fs_hz: float, cutoff_hz: float) -> None:
+    if not 0.0 < cutoff_hz < fs_hz / 2.0:
+        raise SignalError(
+            "BAD_BAND",
+            f"The cutoff {cutoff_hz} Hz must be finite and inside 0 to fs/2"
+            f" ({fs_hz / 2.0} Hz).",
+            "Pass a finite cutoff with 0 < cutoff_hz < fs_hz / 2.",
+        )
+
+
 def check_min_samples(count: int, minimum: int, purpose: str) -> None:
     if count < minimum:
         raise SignalError(
@@ -185,4 +195,49 @@ def check_region_pulses(pulses: NDArray[np.float64]) -> None:
             "BAD_VALUES",
             "Some region pulse values are not finite numbers.",
             "Pass finite pulse values.",
+        )
+
+
+def check_some_regions(pulses: NDArray[np.float64]) -> None:
+    if pulses.shape[0] == 0:
+        raise SignalError(
+            "BAD_VALUES",
+            "No region pulses were given, so there is nothing to measure.",
+            "Pass at least one row of pulse values per face region.",
+        )
+
+
+def check_region_weights(weights: NDArray[np.float64], regions: int) -> None:
+    if weights.shape != (regions,):
+        raise SignalError(
+            "BAD_VALUES",
+            f"Region weights must have shape ({regions},), got {weights.shape}.",
+            "Pass one weight per face region.",
+        )
+    if not np.all(np.isfinite(weights)) or np.any(weights < 0.0):
+        raise SignalError(
+            "BAD_VALUES",
+            "Some region weights are negative or not finite numbers.",
+            "Pass finite region weights of zero or more.",
+        )
+    if not np.any(weights > 0.0):
+        raise SignalError(
+            "BAD_VALUES",
+            "Every region weight is zero, so no region can carry the pulse.",
+            "Give at least one face region a weight above zero.",
+        )
+
+
+def check_region_snrs(snrs_db: NDArray[np.float64]) -> None:
+    if snrs_db.ndim != 1 or snrs_db.size == 0:
+        raise SignalError(
+            "BAD_VALUES",
+            f"Region SNRs must have shape (regions,), got {snrs_db.shape}.",
+            "Pass one SNR in dB per face region.",
+        )
+    if np.any(np.isnan(snrs_db)):
+        raise SignalError(
+            "BAD_VALUES",
+            "Some region SNRs are not numbers.",
+            "Pass an SNR in dB, or plus or minus infinity, for each face region.",
         )

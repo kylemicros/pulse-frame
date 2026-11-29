@@ -17,7 +17,8 @@ MOSTLY_SHARED = 0.6
 FAST_BPM = 100.0
 CLEAN_SNR_DB = 60.0
 WIDE_SDNN_MS = 93.0
-FAST_S = 80.0
+FAST_S = 140.0
+LOCK_SPAN_MS = 60_000.0
 FAST_SEEDS = [0, 1, 2, 3]
 FAST_RECALL = 0.9
 BEAT_REACH_MS = 150.0
@@ -41,13 +42,13 @@ def test_red_noise_shared_between_regions_without_a_pulse_accepts_no_interval(
 
 
 @pytest.mark.parametrize("seed", FAST_SEEDS)
-def test_a_clean_fast_pulse_with_a_varying_dicrotic_wave_keeps_most_beats(
+def test_a_fast_pulse_with_a_varying_dicrotic_wave_keeps_most_beats_after_the_wait(
     seed: int,
 ) -> None:
     face = realistic_face(
         FAST_BPM, CLEAN_SNR_DB, SEED + seed, FAST_S, sdnn_ms=WIDE_SDNN_MS
     )
-    first_ms = float(face.recording.timestamps_ms[0]) + TRUTH_MARGIN_MS
+    first_ms = float(face.recording.timestamps_ms[0]) + LOCK_SPAN_MS + TRUTH_MARGIN_MS
     last_ms = float(face.recording.timestamps_ms[-1]) - TRUTH_MARGIN_MS
     truth = beats_inside(face.beats_ms, first_ms, last_ms)
 

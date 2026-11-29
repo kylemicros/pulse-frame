@@ -12,6 +12,7 @@ from tests.signal.synthetic import (
     HARMONIC_RATIO,
     MOTION_STEP_GAIN,
     NOISE_SD,
+    REGION_COUNT,
     REGION_DC,
     Recording,
     in_band,
@@ -251,3 +252,63 @@ def systolic_midpoints(
             ),
         )
     return np.array(midpoints)
+
+
+def swaying_pulses(
+    rng: np.random.Generator,
+    bpm: float,
+    window_s: float,
+    snr_db: float,
+    sway_share: float,
+    sway_gain: float,
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+    times = frame_times(window_s)
+    beats = known_beats(bpm, window_s, swing_ms=0.0)
+    pulse = reflected_light_wave(asymmetric_blood_volume(beat_cycles(times, beats)))
+    noise_sd = float(np.sqrt(in_band(pulse).var() / 10.0 ** (snr_db / 10.0)))
+    seconds = (times - times[0]) / 1000.0
+    sway_hz = sway_share * bpm / 60.0
+    clean = np.stack(
+        [pulse + in_band_noise(rng, pulse.size, noise_sd) for _ in range(REGION_COUNT)]
+    )
+    sway = np.stack(
+        [
+            sway_gain * pulse.std() * np.sin(2.0 * np.pi * sway_hz * seconds + phase)
+            for phase in rng.uniform(0.0, 2.0 * np.pi, REGION_COUNT)
+        ]
+    )
+    return seconds, clean, sway
+
+
+def offset_regions_recording(
+    bpm: float,
+    seed: int,
+    duration_s: float,
+    delays_ms: Sequence[float],
+    snrs_db: Sequence[float | None],
+) -> tuple[Recording, NDArray[np.float64]]:
+    rng = np.random.default_rng(seed)
+    timestamps = webcam_timestamps(rng, duration_s)
+    seconds = (timestamps - timestamps[0]) / 1000.0
+    beats = known_beats(bpm, duration_s, start_ms=float(timestamps[0]))
+    columns = []
+    for delay_ms, snr_db, dc in zip(delays_ms, snrs_db, REGION_DC, strict=True):
+        wave = reflected_light_wave(
+            asymmetric_blood_volume(beat_cycles(timestamps - delay_ms, beats))
+        )
+        noise_sd = float(
+            np.sqrt(in_band(wave).var() / 10.0 ** ((snr_db or 0.0) / 10.0))
+        )
+        pulse = np.zeros_like(wave) if snr_db is None else wave
+        light = pulse + in_band_noise(rng, wave.size, noise_sd)
+        columns.append(
+            skin_rgb_from_wave(
+                rng,
+                seconds,
+                light,
+                noise_sd=TRACKER_NOISE_SD,
+                motion_step=False,
+                skin_dc=dc,
+            )
+        )
+    return Recording(timestamps, np.stack(columns, axis=1)), beats
