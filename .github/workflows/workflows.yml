@@ -2,15 +2,13 @@ name: workflows
 
 on:
   pull_request:
-  push:
-    branches: [master]
 
 permissions:
   contents: read
 
 concurrency:
   group: workflows-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 jobs:
   actionlint:
