@@ -35,7 +35,7 @@ export function CalibrationReadout({ check, now, checkEnd, result }: Calibration
   return (
     <section
       aria-labelledby={headingId}
-      className="@container min-w-0 rounded-lg border border-dashed border-(--ds-edge) bg-(--ds-surface-2) p-3 font-mono text-sm text-(--ds-text) tabular-nums wrap-anywhere"
+      className="@container min-w-0 rounded-lg border border-dashed border-(--ds-edge) bg-(--ds-surface-2) p-3 font-mono text-sm text-(--ds-text) tabular-nums wrap-break-word"
     >
       <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
         <h3 id={headingId} className="text-xs font-bold tracking-[0.06em] uppercase">
@@ -45,8 +45,8 @@ export function CalibrationReadout({ check, now, checkEnd, result }: Calibration
       </div>
       <p className="mb-2 text-(--ds-muted)">{READOUT_NOTE}</p>
       {result === null || checkEnd === null ? null : <p className="mb-2 font-bold">{checkEndLine(checkEnd)}</p>}
-      <Table className="text-sm @max-[312px]:block">
-        <TableHeader className="@max-[312px]:sr-only">
+      <Table className="text-sm @max-[460px]:block">
+        <TableHeader className="@max-[460px]:sr-only">
           <TableRow className="border-0 hover:bg-transparent">
             <TableHead scope="col" className={COLUMN}>
               {READOUT_COLUMNS.measure}
@@ -62,7 +62,7 @@ export function CalibrationReadout({ check, now, checkEnd, result }: Calibration
             </TableHead>
           </TableRow>
         </TableHeader>
-        <TableBody className="@max-[312px]:block @max-[312px]:w-full">
+        <TableBody className="@max-[460px]:block @max-[460px]:w-full">
           {rows.map((row) => (
             <CalibrationReadoutRow key={row.label} row={row} live={live} />
           ))}
@@ -71,7 +71,19 @@ export function CalibrationReadout({ check, now, checkEnd, result }: Calibration
           )}
         </TableBody>
       </Table>
-      {noReading === null ? null : <p className="mt-2 font-sans text-(--ds-muted)">{READOUT_FOOT}</p>}
+      {noReading === null ? null : (
+        <p className="mt-2 font-sans text-(--ds-muted)">
+          {READOUT_FOOT.split(/(\S+-\S+)/).map((part, index) =>
+            index % 2 === 1 ? (
+              <span key={part} className="whitespace-nowrap">
+                {part}
+              </span>
+            ) : (
+              part
+            ),
+          )}
+        </p>
+      )}
     </section>
   )
 }

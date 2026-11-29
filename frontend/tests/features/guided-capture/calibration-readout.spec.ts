@@ -46,7 +46,7 @@ import {
 } from '../../support/mock-backend';
 import { boxOf, pageNow, setTabHidden } from '../../support/page-helpers';
 import { CHECK_SETTLE_MS, EARLIER, FAR_FACE, FAR_SPAN_PX } from '../../support/app-shell';
-import { settingsPanel } from '../../support/settings';
+import { PAGE_BACKGROUND, pageBackground, settingsPanel } from '../../support/settings';
 
 const CALIBRATE = '/?calibrate';
 const SHORT_LOOK_MS = 2000;
@@ -856,7 +856,7 @@ test.describe('calibration readout leaving with the camera', () => {
 test.describe('calibration readout layout at desktop width', () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
-  test('sits in the side panel with each value beside its label', async ({ page }) => {
+  test('sits in the side panel with each value stacked under its label', async ({ page }) => {
     const { backend } = await openCheck(page);
     const guided = guidedPage(page);
     const box = calibrationBox(page);
@@ -868,12 +868,294 @@ test.describe('calibration readout layout at desktop width', () => {
     const video = await boxOf(guided.video);
     expect(region.x, 'the box sits in the side panel').toBeGreaterThanOrEqual(video.x + video.width - 1);
     for (const label of CALIBRATION_ROWS) {
-      const header = await boxOf(box.row(label).getByRole('rowheader'));
-      const value = await boxOf(box.value(label));
-      expect(value.x, `${label}: the value sits beside its label`).toBeGreaterThanOrEqual(header.x + header.width - 1);
+      await expectStacked(page, label);
     }
     expect(await spillsOut(box.region)).toEqual([]);
   });
+});
+
+type ReadoutLayout = {
+  mode: 'stacked' | 'table' | 'mixed';
+  contentWidth: number;
+  broken: string[];
+  spilled: string[];
+  wrappedCells: string[];
+};
+
+type ReadoutState = {
+  name: string;
+  live: boolean;
+  rows: readonly CalibrationRow[];
+  open: (page: Page) => Promise<void>;
+};
+
+const COLOR_SCHEMES = ['light', 'dark'] as const;
+const SCAN_FROM_PX = 240;
+const SCAN_TO_PX = 600;
+const TABLE_FROM_LOWEST_PX = 440;
+const TABLE_BY_PX = 480;
+const SIGNAL_TOO_WEAK = hrv({ no_reading: 'SIGNAL_TOO_WEAK' });
+
+const READOUT_STATES: ReadoutState[] = [
+  {
+    name: 'waiting for a face during the check',
+    live: true,
+    rows: CALIBRATION_ROWS,
+    open: async (page) => {
+      const { backend } = await openCheck(page, { scene: NO_FACE_SCENE });
+      await paceReplies(page, backend, SHORT_LOOK_MS);
+      const box = calibrationBox(page);
+      await expect(box.phase('Live, setup check')).toBeVisible();
+      for (const label of FACE_ROWS) {
+        await expect(box.value(label), `${label} value`).toHaveText('Waiting');
+        await expect(box.check(label), `${label} check word`).toHaveText('Not yet');
+      }
+    },
+  },
+  {
+    name: 'on a no reading result',
+    live: false,
+    rows: [...CALIBRATION_ROWS, CLEAR_SHARE_ROW],
+    open: async (page) => {
+      const { backend } = await openCheck(page);
+      await passSetupCheck(page, backend);
+      await finishRun(page, backend, SIGNAL_TOO_WEAK);
+      const box = calibrationBox(page);
+      await expect(guidedPage(page).headline('Done, but no reading this time.')).toBeVisible();
+      await expect(box.value(CLEAR_SHARE_ROW)).toHaveText('Not measured');
+      await expect(box.limit(CLEAR_SHARE_ROW)).toHaveText(LIMITS[CLEAR_SHARE_ROW]);
+      await expect(box.check(CLEAR_SHARE_ROW)).toHaveText('Not yet');
+      await expect(box.foot).toBeVisible();
+    },
+  },
+  {
+    name: 'on a result with values',
+    live: false,
+    rows: CALIBRATION_ROWS,
+    open: async (page) => {
+      const { backend } = await openCheck(page);
+      await passSetupCheck(page, backend);
+      await finishRun(page, backend, WITH_READING);
+      const box = calibrationBox(page);
+      await expect(guidedPage(page).headline('Done. Nice sitting.')).toBeVisible();
+      await expect(box.runLine).toBeVisible();
+      expect(await rowTexts(page)).toEqual(allGoodRows());
+    },
+  },
+];
+
+function measureReadout(region: Locator, forcedContentWidth: number | null): Promise<ReadoutLayout> {
+  return region.evaluate((root, forced) => {
+    const section = root as HTMLElement;
+    const sameLineShare = 0.5;
+    const sideOf = (side: 'Left' | 'Right'): number => {
+      const style = getComputedStyle(section);
+      return side === 'Left'
+        ? Number.parseFloat(style.paddingLeft) + Number.parseFloat(style.borderLeftWidth)
+        : Number.parseFloat(style.paddingRight) + Number.parseFloat(style.borderRightWidth);
+    };
+    if (forced !== null) {
+      section.style.setProperty('max-width', 'none', 'important');
+      section.style.setProperty('width', `${forced + sideOf('Left') + sideOf('Right')}px`, 'important');
+    }
+    const outer = section.getBoundingClientRect();
+    const left = outer.left + sideOf('Left');
+    const right = outer.right - sideOf('Right');
+    const hidden = (element: Element | null): boolean => {
+      for (let node = element; node !== null && node !== section; node = node.parentElement) {
+        const rect = node.getBoundingClientRect();
+        if (rect.width <= 1 || rect.height <= 1) {
+          return true;
+        }
+      }
+      return false;
+    };
+    const lineCount = (range: Range): number => {
+      const tops: number[] = [];
+      for (const rect of Array.from(range.getClientRects())) {
+        if (rect.width > 0 && !tops.some((top) => Math.abs(top - rect.top) < rect.height * sameLineShare)) {
+          tops.push(rect.top);
+        }
+      }
+      return tops.length;
+    };
+    const past = (rect: DOMRect): boolean => rect.left < left - 0.5 || rect.right > right + 0.5;
+    const broken: string[] = [];
+    const spilled: string[] = [];
+    const walker = document.createTreeWalker(section, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      const text = node.textContent ?? '';
+      if (text.trim() === '' || hidden(node.parentElement)) {
+        continue;
+      }
+      for (const word of text.matchAll(/\S+/g)) {
+        const range = document.createRange();
+        range.setStart(node, word.index);
+        range.setEnd(node, word.index + word[0].length);
+        if (lineCount(range) > 1) {
+          broken.push(`"${word[0]}" in "${text.trim()}"`);
+        }
+        if (Array.from(range.getClientRects()).some(past)) {
+          spilled.push(`the word "${word[0]}" in "${text.trim()}"`);
+        }
+      }
+    }
+    for (const element of Array.from(section.querySelectorAll('*'))) {
+      if (hidden(element)) {
+        continue;
+      }
+      const name = `${element.tagName.toLowerCase()} "${(element.textContent ?? '').trim().slice(0, 40)}"`;
+      if (past(element.getBoundingClientRect())) {
+        spilled.push(`the ${name} runs past the box edge`);
+      }
+      if (element.clientWidth > 0 && element.scrollWidth > element.clientWidth + 1) {
+        spilled.push(`the ${name} holds ${element.scrollWidth} px of content in ${element.clientWidth} px`);
+      }
+    }
+    const rows = Array.from(section.querySelectorAll('tbody tr')).map((row) => ({
+      head: row.querySelector('th')?.getBoundingClientRect(),
+      cells: Array.from(row.querySelectorAll('td')).map((cell) => cell.getBoundingClientRect()),
+    }));
+    const columnHeadsShown = Array.from(section.querySelectorAll('thead th')).every((head) => !hidden(head));
+    const stackedRow = ({ head, cells }: (typeof rows)[number]): boolean =>
+      head !== undefined && cells.length === 3 && cells[0].top >= head.bottom - 1;
+    const tableRow = ({ head, cells }: (typeof rows)[number]): boolean =>
+      head !== undefined &&
+      cells.length === 3 &&
+      cells[0].top < head.bottom - 1 &&
+      head.right <= cells[0].left + 1 &&
+      cells[0].right <= cells[1].left + 1 &&
+      cells[1].right <= cells[2].left + 1;
+    const stacked = rows.length > 0 && rows.every(stackedRow) && !columnHeadsShown;
+    const table = rows.length > 0 && rows.every(tableRow) && columnHeadsShown;
+    const wrappedCells: string[] = [];
+    if (table) {
+      for (const cell of Array.from(section.querySelectorAll('td, thead th'))) {
+        const range = document.createRange();
+        range.selectNodeContents(cell);
+        if (lineCount(range) > 1) {
+          wrappedCells.push((cell.textContent ?? '').trim());
+        }
+      }
+    }
+    return {
+      mode: stacked ? 'stacked' : table ? 'table' : 'mixed',
+      contentWidth: right - left,
+      broken,
+      spilled,
+      wrappedCells,
+    } as const;
+  }, forcedContentWidth);
+}
+
+async function expectTableSemantics(page: Page, live: boolean, rows: readonly CalibrationRow[]): Promise<void> {
+  const box = calibrationBox(page);
+  await expect(box.table).toBeVisible();
+  await expect(box.columnHeaders).toHaveText(['Measure', live ? 'Now' : 'Value', 'Limit', 'Check']);
+  await expect(box.rowHeaders).toHaveText([...rows]);
+  for (const label of rows) {
+    await expect(box.row(label).getByRole('cell'), `${label}: value, limit and check cells`).toHaveCount(3);
+  }
+}
+
+async function inTheme(page: Page, colorScheme: (typeof COLOR_SCHEMES)[number]): Promise<void> {
+  await page.emulateMedia({ colorScheme });
+  await expect.poll(() => pageBackground(page), { message: `the page shows the ${colorScheme} theme` }).toBe(
+    PAGE_BACKGROUND[colorScheme],
+  );
+}
+
+for (const viewport of [
+  { width: 390, height: 844 },
+  { width: 820, height: 1180 },
+  { width: 1280, height: 800 },
+  { width: 1920, height: 1080 },
+] as const) {
+  test.describe(`calibration readout words and edges at ${viewport.width} width`, () => {
+    test.use({ viewport });
+
+    for (const state of READOUT_STATES) {
+      test(`keeps every word whole and every cell inside the box in light and dark, stacking in a box under ${TABLE_FROM_LOWEST_PX} px and showing the table from ${TABLE_BY_PX} px, ${state.name}`, async ({
+        page,
+      }) => {
+        await page.emulateMedia({ colorScheme: 'light' });
+        await state.open(page);
+        const box = calibrationBox(page);
+        await expect(box.region).toBeVisible();
+
+        for (const colorScheme of COLOR_SCHEMES) {
+          await inTheme(page, colorScheme);
+          const shown = await measureReadout(box.region, null);
+          const where = `${colorScheme} theme, ${shown.contentWidth.toFixed(1)} px of box content`;
+          const stacks = shown.contentWidth < TABLE_FROM_LOWEST_PX;
+
+          expect(stacks || shown.contentWidth >= TABLE_BY_PX, `the box width sits outside the switch band, ${where}`).toBe(true);
+          expect.soft(shown.mode, `the rows' layout, ${where}`).toBe(stacks ? 'stacked' : 'table');
+          expect.soft(shown.broken, `words broken across two lines, ${where}`).toEqual([]);
+          expect.soft(shown.spilled, `what runs past the box edge, ${where}`).toEqual([]);
+          expect.soft(shown.wrappedCells, `table cells that take more than one line, ${where}`).toEqual([]);
+          await expectTableSemantics(page, state.live, state.rows);
+        }
+      });
+    }
+  });
+}
+
+test.describe('calibration readout across box widths', () => {
+  test.use({ viewport: { width: 1920, height: 1080 } });
+
+  for (const state of READOUT_STATES) {
+    test(`stacks below one switch width between ${TABLE_FROM_LOWEST_PX} and ${TABLE_BY_PX} px and shows the four column table from it, with no word broken and nothing past the box edge from ${SCAN_FROM_PX} to ${SCAN_TO_PX} px, ${state.name}`, async ({
+      page,
+    }) => {
+      await state.open(page);
+      const box = calibrationBox(page);
+      await expect(box.region).toBeVisible();
+
+      const scan: Array<ReadoutLayout & { width: number }> = [];
+      for (let width = SCAN_FROM_PX; width <= SCAN_TO_PX; width += 1) {
+        scan.push({ width, ...(await measureReadout(box.region, width)) });
+      }
+
+      expect(
+        scan.filter((each) => Math.abs(each.contentWidth - each.width) > 0.5).map((each) => each.width),
+        'box widths the test could not set',
+      ).toEqual([]);
+      const tableFrom = scan.find((each) => each.mode === 'table')?.width ?? Number.NaN;
+      expect.soft(
+        scan.flatMap((each) => each.broken.map((word) => `${each.width} px: ${word}`)),
+        'words broken across two lines',
+      ).toEqual([]);
+      expect.soft(
+        scan.flatMap((each) => each.spilled.map((what) => `${each.width} px: ${what}`)),
+        'what runs past the box edge',
+      ).toEqual([]);
+      expect.soft(
+        scan.flatMap((each) => each.wrappedCells.map((cell) => `${each.width} px: ${cell}`)),
+        'heads, values, limits and checks that take more than one line in the four column table',
+      ).toEqual([]);
+      expect(tableFrom, 'the narrowest box content width that shows the four column table').toBeGreaterThanOrEqual(
+        TABLE_FROM_LOWEST_PX,
+      );
+      expect(tableFrom, 'the narrowest box content width that shows the four column table').toBeLessThanOrEqual(
+        TABLE_BY_PX,
+      );
+      expect(
+        scan.filter((each) => each.width < tableFrom && each.mode !== 'stacked').map((each) => `${each.width} px: ${each.mode}`),
+        'box widths under the switch that do not stack',
+      ).toEqual([]);
+      expect(
+        scan.filter((each) => each.width >= tableFrom && each.mode !== 'table').map((each) => `${each.width} px: ${each.mode}`),
+        'box widths at or over the switch that do not show the four column table',
+      ).toEqual([]);
+
+      expect((await measureReadout(box.region, tableFrom - 1)).mode, 'the layout just under the switch').toBe('stacked');
+      await expectTableSemantics(page, state.live, state.rows);
+
+      expect((await measureReadout(box.region, TABLE_BY_PX)).mode, `the layout in a ${TABLE_BY_PX} px box`).toBe('table');
+      await expectTableSemantics(page, state.live, state.rows);
+    });
+  }
 });
 
 test.describe('calibration readout layout at phone width', () => {
