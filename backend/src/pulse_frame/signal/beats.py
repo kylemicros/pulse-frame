@@ -47,6 +47,7 @@ MIN_SNR_CYCLES = 12
 CYCLE_POINTS = 64
 BEAT_BAND_LOW_SHARE = 0.7
 BEAT_BAND_ORDER = 6
+BREATHING_SIDEBAND_HZ = 0.4
 REGION_WEIGHT_FLOOR = 1e-9
 WEIGHT_SNR_LIMIT_DB = 300.0
 REJECTION_ORDER: tuple[IntervalFlag, ...] = (
@@ -106,7 +107,15 @@ def beat_band(
     values: NDArray[np.float64], rate_hz: float, fs_hz: float = 30.0
 ) -> NDArray[np.float64]:
     check_rate(rate_hz, HIGHEST_RATE_HZ)
-    return highpass(values, fs_hz, BEAT_BAND_LOW_SHARE * rate_hz, BEAT_BAND_ORDER)
+    return highpass(values, fs_hz, beat_band_edge_hz(rate_hz), BEAT_BAND_ORDER)
+
+
+def beat_band_edge_hz(rate_hz: float) -> float:
+    share_hz = BEAT_BAND_LOW_SHARE * rate_hz
+    below_breathing_hz = rate_hz - BREATHING_SIDEBAND_HZ
+    if below_breathing_hz <= 0.0:
+        return share_hz
+    return min(share_hz, below_breathing_hz)
 
 
 def timing_pulse(
