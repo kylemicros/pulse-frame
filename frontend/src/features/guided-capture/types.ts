@@ -1,6 +1,13 @@
 import type { SetupCheck, SetupSample } from "@/features/guided-capture/lib/setup-check"
 import type { AppError } from "@/lib/errors"
-import type { BpmMessage, FrameMessage, HrvMessage, PulseSample, ServerMessage } from "@/lib/socket/messages"
+import type {
+  BpmMessage,
+  FrameMessage,
+  HrvMessage,
+  PulseSample,
+  ReadingBasis,
+  ServerMessage,
+} from "@/lib/socket/messages"
 import type { LinkStatus } from "@/lib/socket/stream-client"
 
 export type Phase = "idle" | "starting" | "running"
@@ -42,6 +49,7 @@ export type LikelyRange = { low: number; high: number }
 export type RunResult =
   | {
       kind: "reading"
+      basis: ReadingBasis
       bpm: number
       likely: LikelyRange | null
       beatToBeatMs: number | null

@@ -16,6 +16,7 @@ type WireError = { code: string; message: string; action: string };
 type ServerClose = { code: number; reason?: string };
 export type NoReadingCode = 'SIGNAL_TOO_WEAK' | 'READING_FLOOR_NOT_CLEARED';
 export type NoReadingWhy = 'face_left_view' | 'faint_pulse';
+export type ReadingBasis = 'beats' | 'rhythm';
 export type Hrv = {
   rmssd_ms: number | null;
   sdnn_ms: number | null;
@@ -26,6 +27,7 @@ export type Hrv = {
   no_reading: NoReadingCode | null;
   why: NoReadingWhy | null;
   clear_percent: number | null;
+  basis: ReadingBasis | null;
 };
 
 type Connection = {
@@ -162,10 +164,16 @@ export const NO_HRV_YET: Hrv = {
   no_reading: null,
   why: null,
   clear_percent: null,
+  basis: null,
 };
 
 export function hrv(overrides: Partial<Hrv> = {}): Hrv {
-  return { ...NO_HRV_YET, ...overrides };
+  const basis = overrides.minute_bpm === undefined || overrides.minute_bpm === null ? null : 'beats';
+  return { ...NO_HRV_YET, basis, ...overrides };
+}
+
+export function rhythmHrv(minuteBpm: number, minuteCount = 0): Hrv {
+  return hrv({ minute_bpm: minuteBpm, minute_count: minuteCount, basis: 'rhythm' });
 }
 
 const ACQUIRING: Reading = { bpm: null, quality_db: null, state: 'acquiring' };

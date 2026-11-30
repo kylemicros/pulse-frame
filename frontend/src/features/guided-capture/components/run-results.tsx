@@ -3,6 +3,7 @@ import { ResultHeartRate } from "@/features/guided-capture/components/result-hea
 import { VariationTiles } from "@/features/guided-capture/components/variation-tiles"
 import {
   CAMERA_OFF_DONE,
+  HEART_RATE_LABEL,
   NOT_ENOUGH_BEATS_DONE,
   VARIATION_LINE,
   VARIATION_WINDOW,
@@ -15,8 +16,12 @@ type RunResultsProps = {
   result: RunResult
 }
 
+function hasBeats(result: RunResult): boolean {
+  return result.kind === "reading" && result.basis === "beats"
+}
+
 function tileProps(result: RunResult) {
-  if (result.kind === "none") {
+  if (result.kind === "none" || result.basis === "rhythm") {
     return { values: NO_VALUES, emptyText: NOT_ENOUGH_BEATS_DONE, windows: null }
   }
   return {
@@ -43,14 +48,16 @@ export function RunResults({ result }: RunResultsProps) {
       <div className="flex flex-col gap-3.5 md:gap-5 lg:my-auto">
         <dl>
           <div>
-            <dt className="text-sm font-semibold">Heart rate</dt>
+            <dt className="text-sm font-semibold">
+              {HEART_RATE_LABEL[result.kind === "reading" ? result.basis : "beats"]}
+            </dt>
             <ResultHeartRate result={result} />
           </div>
         </dl>
         <dl className="grid grid-cols-2 gap-4">
           <VariationTiles tile="boxed" {...tileProps(result)} />
         </dl>
-        {result.kind === "none" ? null : <p className="text-sm text-(--ds-muted)">{VARIATION_LINE}</p>}
+        {hasBeats(result) ? <p className="text-sm text-(--ds-muted)">{VARIATION_LINE}</p> : null}
       </div>
     </section>
   )

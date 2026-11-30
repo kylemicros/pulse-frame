@@ -1,6 +1,6 @@
 import type { LikelyRange, Stage, VariationKind } from "@/features/guided-capture/types"
 import type { AppError } from "@/lib/errors"
-import type { HrvMessage } from "@/lib/socket/messages"
+import type { HrvMessage, ReadingBasis } from "@/lib/socket/messages"
 
 const LIGHT_ADVICE = "Face a window so the light is even, hold still, then press Start again."
 
@@ -211,6 +211,25 @@ export const VARIATION_LINE =
 export function averageLine(likely: LikelyRange | null): string {
   const average = "Average over the last counted minute."
   return likely === null ? average : `${average} Likely ${likely.low} to ${likely.high}.`
+}
+
+export const HEART_RATE_LABEL: Record<ReadingBasis, string> = {
+  beats: "Heart rate",
+  rhythm: "Heart rate, from the rhythm",
+}
+
+export const RHYTHM_WINDOW_LINE =
+  "From the steady repeat of your pulse over about the last counted minute, not from single beats."
+
+export const RESULT_TITLE: Record<ReadingBasis, string> = {
+  beats: "Done. Nice sitting.",
+  rhythm: "Done. Read from the rhythm.",
+}
+
+export const RESULT_LEAD: Record<ReadingBasis, string> = {
+  beats: "90 seconds of holding still, which is harder than it sounds.",
+  rhythm:
+    "Your beats were too faint to time one by one, but your pulse kept a steady rhythm, so the heart rate comes from that. The variation numbers need single beats, so they sit this one out.",
 }
 
 export const NOT_ENOUGH_BEATS = "Not enough beats yet"

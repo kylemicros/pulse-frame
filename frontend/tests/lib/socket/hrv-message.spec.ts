@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { advanceRun, expectQuietRef, guidedPage, pushAndConfirm, startRun } from '../../support/guided-page';
-import { hrv, MockBackend, type Hrv } from '../../support/mock-backend';
+import { hrv, MockBackend, rhythmHrv, type Hrv } from '../../support/mock-backend';
 import { pageNow, settleRendering, waitForMoreFrames } from '../../support/page-helpers';
 import { firstMessageAfter, socketRecords } from '../../support/socket-recorder';
 
@@ -28,10 +28,17 @@ const VALID_MESSAGES: Array<{ name: string; fields: Hrv }> = [
     name: 'saying the pulse was faint with a share of exactly 0',
     fields: hrv({ no_reading: 'READING_FLOOR_NOT_CLEARED', why: 'faint_pulse', clear_percent: 0 }),
   },
+  {
+    name: 'naming a beat reading behind its minute heart rate',
+    fields: hrv({ rmssd_ms: 41.2, sdnn_ms: 46.5, minute_bpm: 68.4, minute_count: 72, basis: 'beats' }),
+  },
+  { name: 'naming a rhythm reading behind its minute heart rate', fields: rhythmHrv(66.5, 12) },
+  { name: 'naming a rhythm reading with no beats counted', fields: rhythmHrv(71.2, 0) },
 ];
 
 const BASE = { type: 'hrv', t: 4000, ...hrv() };
-const READING = { ...BASE, minute_bpm: 68.4, minute_count: 72 };
+const READING = { ...BASE, minute_bpm: 68.4, minute_count: 72, basis: 'beats' };
+const RHYTHM = { ...BASE, minute_bpm: 66.5, minute_count: 12, basis: 'rhythm' };
 const RANGED = { ...READING, bpm_low: 66.6, bpm_high: 69.2 };
 const FAINT = { ...BASE, no_reading: 'READING_FLOOR_NOT_CLEARED', why: 'faint_pulse', clear_percent: 18.4 };
 
@@ -50,7 +57,7 @@ const INVALID_MESSAGES: Array<{ name: string; text: string }> = [
   { name: 'a capture time given as text', text: JSON.stringify({ ...BASE, t: '4000' }) },
   { name: 'a beat to beat value given as text', text: JSON.stringify({ ...BASE, rmssd_ms: '41' }) },
   { name: 'an overall rhythm value given as true', text: JSON.stringify({ ...BASE, sdnn_ms: true }) },
-  { name: 'a minute heart rate that overflows to infinity', text: withRaw(BASE, 'minute_bpm', '1e999') },
+  { name: 'a minute heart rate that overflows to infinity', text: withRaw(READING, 'minute_bpm', '1e999') },
   { name: 'a beat to beat value that overflows to minus infinity', text: withRaw(BASE, 'rmssd_ms', '-1e999') },
   { name: 'a minute count that is not a whole number', text: JSON.stringify({ ...BASE, minute_count: 61.5 }) },
   { name: 'a minute count of null', text: JSON.stringify({ ...BASE, minute_count: null }) },
@@ -64,11 +71,11 @@ const INVALID_MESSAGES: Array<{ name: string; text: string }> = [
   { name: 'no low range end field at all', text: without(READING, 'bpm_low') },
   {
     name: 'a range with no minute heart rate',
-    text: JSON.stringify({ ...RANGED, minute_bpm: null }),
+    text: JSON.stringify({ ...RANGED, minute_bpm: null, basis: null }),
   },
   {
     name: 'a range on a too weak code',
-    text: JSON.stringify({ ...RANGED, minute_bpm: null, no_reading: 'SIGNAL_TOO_WEAK' }),
+    text: JSON.stringify({ ...RANGED, minute_bpm: null, basis: null, no_reading: 'SIGNAL_TOO_WEAK' }),
   },
   {
     name: 'a range on a reading floor code',
@@ -98,7 +105,7 @@ const INVALID_MESSAGES: Array<{ name: string; text: string }> = [
   },
   {
     name: 'a minute heart rate and a no reading code together',
-    text: JSON.stringify({ ...BASE, minute_bpm: 68.2, minute_count: 70, no_reading: 'SIGNAL_TOO_WEAK' }),
+    text: JSON.stringify({ ...READING, minute_bpm: 68.2, minute_count: 70, no_reading: 'SIGNAL_TOO_WEAK' }),
   },
   { name: 'a negative minute count', text: JSON.stringify({ ...BASE, minute_count: -1 }) },
   { name: 'a clear share with no no reading code', text: JSON.stringify({ ...BASE, clear_percent: 12.2 }) },
@@ -112,7 +119,27 @@ const INVALID_MESSAGES: Array<{ name: string; text: string }> = [
   },
   {
     name: 'a minute heart rate and a reading floor code together',
-    text: JSON.stringify({ ...FAINT, minute_bpm: 68.2, minute_count: 70 }),
+    text: JSON.stringify({ ...FAINT, minute_bpm: 68.2, minute_count: 70, basis: 'beats' }),
+  },
+  { name: 'no basis field at all', text: without(READING, 'basis') },
+  { name: 'no basis field on a message with no heart rate', text: without(BASE, 'basis') },
+  { name: 'an unknown basis', text: JSON.stringify({ ...READING, basis: 'spectral' }) },
+  { name: 'a basis in the wrong case', text: JSON.stringify({ ...RHYTHM, basis: 'RHYTHM' }) },
+  { name: 'a basis given as a number', text: JSON.stringify({ ...READING, basis: 1 }) },
+  { name: 'a basis given as true', text: JSON.stringify({ ...RHYTHM, basis: true }) },
+  { name: 'a basis given as an empty word', text: JSON.stringify({ ...READING, basis: '' }) },
+  { name: 'a minute heart rate with a null basis', text: JSON.stringify({ ...READING, basis: null }) },
+  { name: 'a beats basis with no minute heart rate', text: JSON.stringify({ ...BASE, basis: 'beats' }) },
+  { name: 'a rhythm basis with no minute heart rate', text: JSON.stringify({ ...BASE, basis: 'rhythm' }) },
+  {
+    name: 'a rhythm reading with a minute heart rate on a reading floor code',
+    text: JSON.stringify({ ...FAINT, minute_bpm: 66.5, minute_count: 12, basis: 'rhythm' }),
+  },
+  { name: 'a rhythm reading that carries a beat to beat value', text: JSON.stringify({ ...RHYTHM, rmssd_ms: 41.2 }) },
+  { name: 'a rhythm reading that carries an overall rhythm value', text: JSON.stringify({ ...RHYTHM, sdnn_ms: 46.5 }) },
+  {
+    name: 'a rhythm reading that carries a likely range',
+    text: JSON.stringify({ ...RHYTHM, bpm_low: 64.9, bpm_high: 68.1 }),
   },
 ];
 

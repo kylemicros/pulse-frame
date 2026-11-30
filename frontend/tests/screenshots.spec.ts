@@ -49,7 +49,18 @@ import {
   spyOnCamera,
   videoIsPlaying,
 } from './support/page-helpers';
-import { expectNoResultTiles, idleHeadline, resultHero } from './support/result-states';
+import {
+  bpmLine,
+  expectNoResultTiles,
+  idleHeadline,
+  resultHero,
+  RHYTHM_BPM,
+  RHYTHM_LABEL,
+  RHYTHM_LEAD,
+  RHYTHM_READING,
+  RHYTHM_TITLE,
+  RHYTHM_WINDOW_LINE,
+} from './support/result-states';
 
 const START_ANYWAY_BUDGET_MS = 17000;
 const CALIBRATE_SEARCH = '?calibrate';
@@ -368,6 +379,25 @@ test.describe('guided page screenshots', () => {
       .toEqual([expect.stringMatching(/^68 ?BPM$/), 'Average over the last counted minute. Likely 66 to 70.']);
     await expect(resultHero(page).hero).toBeVisible();
     await expect(resultHero(page).variationLine).toBeVisible();
+    await expect(guided.video).toBeHidden();
+    await expectOnlyMockedSockets(session);
+    await capture(page, testInfo, name);
+  }
+
+  async function guidedDoneRhythm(page: Page, testInfo: TestInfo, name: string): Promise<void> {
+    const session = await openBuiltGuidedRun(page);
+    const guided = guidedPage(page);
+
+    await runToEnd(page, session, RHYTHM_READING);
+
+    await expect(guided.headline(RHYTHM_TITLE)).toBeVisible();
+    await expect(resultHero(page).hero).toBeVisible();
+    await expect
+      .poll(() => termLines(guided.main, RHYTHM_LABEL))
+      .toEqual([bpmLine(RHYTHM_BPM), RHYTHM_WINDOW_LINE]);
+    await expect(resultHero(page).hero.getByText('Not enough beats this time', { exact: true })).toHaveCount(2);
+    await expect(guided.main.getByText(RHYTHM_LEAD, { exact: true })).toBeVisible();
+    await expect(guided.main.getByText(/^Ref: /)).toHaveCount(0);
     await expect(guided.video).toBeHidden();
     await expectOnlyMockedSockets(session);
     await capture(page, testInfo, name);
@@ -792,6 +822,7 @@ test.describe('guided page screenshots', () => {
     { state: 'both-variations', title: 'the guided run counting with both variation values in', shoot: guidedBothVariations },
     { state: 'done', title: 'the guided run result', shoot: guidedDone },
     { state: 'done-range', title: 'the guided run result with a likely range', shoot: guidedDoneRange },
+    { state: 'done-rhythm', title: 'the guided run result read from the rhythm', shoot: guidedDoneRhythm },
     { state: 'no-reading', title: 'the guided run with no reading and no reason', shoot: guidedNoReading },
     { state: 'no-reading-faint', title: 'the guided run with no reading from a faint pulse', shoot: guidedNoReadingFaint },
     { state: 'no-reading-face', title: 'the guided run with no reading as the face left view', shoot: guidedNoReadingFace },
