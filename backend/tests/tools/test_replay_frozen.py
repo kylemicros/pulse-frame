@@ -22,13 +22,13 @@ FAINT_ACTION = (
 )
 FROZEN = {
     "clean": (
-        "Session 7 replayed, newest minute: bpm=72.1 count=68 sdnn=34.7 ms;"
-        " counted 90 seconds: rmssd=41.6 ms; counted part: accepted=100.0%\n",
+        "Session 7 replayed, newest minute: bpm=72.1 count=68 sdnn=33.9 ms;"
+        " counted 90 seconds: rmssd=40.6 ms; counted part: accepted=100.0%\n",
         "",
     ),
     "clean_two_counted_minutes": (
         "Session 7 replayed, newest minute: bpm=72.1 count=67; counted 140 seconds:"
-        " rmssd=42.8 ms sdnn=35.5 ms over 2 minutes; counted part: accepted=100.0%\n",
+        " rmssd=41.9 ms sdnn=34.8 ms over 2 minutes; counted part: accepted=100.0%\n",
         "",
     ),
     "some_windows_clear": (
@@ -38,8 +38,8 @@ FROZEN = {
         f"{FAINT_ACTION}{CAPTURE_TAIL}{NO_READING_REF}",
     ),
     "no_window_clears": (
-        "Session 7 replayed, newest minute: bpm=- count=19; counted 90 seconds:"
-        " rmssd=- sdnn=-; counted part: accepted=96.3%\n",
+        "Session 7 replayed, newest minute: bpm=- count=17; counted 90 seconds:"
+        " rmssd=- sdnn=-; counted part: accepted=92.3%\n",
         "No reading this time: your pulse never showed clearly during the run."
         f"{FAINT_ACTION}{CAPTURE_TAIL}{NO_READING_REF}",
     ),
@@ -61,13 +61,13 @@ FROZEN = {
         f"{CAPTURE_TAIL}{NO_READING_REF}",
     ),
     "holes_in_the_counted_part": (
-        "Session 7 replayed, newest minute: bpm=72.1 count=62 sdnn=34.7 ms;"
-        " counted 90 seconds: rmssd=41.4 ms; counted part: accepted=88.3%\n",
+        "Session 7 replayed, newest minute: bpm=72.1 count=62 sdnn=33.9 ms;"
+        " counted 90 seconds: rmssd=40.4 ms; counted part: accepted=88.3%\n",
         "",
     ),
     "holes_without_warm_up": (
         "Session 7 replayed, newest minute: bpm=72.0 count=57; last 5 minutes:"
-        " rmssd=41.8 ms sdnn=34.8 ms; whole session: accepted=88.9%\n",
+        " rmssd=41.0 ms sdnn=34.0 ms; whole session: accepted=88.9%\n",
         "",
     ),
 }

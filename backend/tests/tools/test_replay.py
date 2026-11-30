@@ -62,7 +62,7 @@ from tests.signal.beat_synthetic import (
     systolic_midpoints,
 )
 from tests.signal.face_synthetic import realistic_face
-from tests.signal.hrv_tracking import seconds_of, true_ibis_inside
+from tests.signal.hrv_tracking import seconds_of, tracked, true_ibis_inside
 from tests.signal.synthetic import REGION_DC, Recording, region_colours
 from tests.tools.replay_support import (
     ANCHOR_LEAD_MS,
@@ -107,6 +107,10 @@ FAST_TO_S = 64.0
 FAR_OFF_SHARE = 0.5
 SUMMARY_MIN_ACCEPTED_MS = 45_000.0
 SWEEP_TOLERANCE_MS = {50.0: 5.0, 72.0: 3.0, 110.0: 3.0}
+GUIDED_RUN_S = 150.0
+FIRST_MINUTE_WAIT_BPM = 84.0
+FIRST_MINUTE_WAIT_MS = 60_000.0
+MIN_BLOCKED_WINDOWS = 15
 WAVE_S = 120.0
 WAVE_FROM_S = 90.0
 WAVE_RATES_BPM = [72.0]
@@ -382,12 +386,16 @@ def test_summary_gives_the_minutes_bpm_and_the_hrv_windows_rmssd_and_sdnn_near_t
     capsys: pytest.CaptureFixture[str],
     bpm: float,
 ) -> None:
-    recording, beats = beat_recording(bpm, SEED, DURATION_S)
+    waits = bpm >= FIRST_MINUTE_WAIT_BPM
+    duration_s = GUIDED_RUN_S if waits else DURATION_S
+    wait_ms = FIRST_MINUTE_WAIT_MS if waits else 0.0
+    recording, beats = beat_recording(bpm, SEED, duration_s)
     session_id = stored_recording(store_url, recording)
     minute_truth = true_ibis_in_summary_span(recording, beats)
-    window_truth = true_ibis_inside(recording, beats, rounded_blood_volume)
-    assert DURATION_S * 1000.0 < WINDOW_MS
-    assert DURATION_S * 1000.0 - SUMMARY_SPAN_MS < SUMMARY_MIN_ACCEPTED_MS
+    timed = recording.after(wait_ms / 1000.0)
+    window_truth = true_ibis_inside(timed, beats, rounded_blood_volume)
+    assert duration_s * 1000.0 < WINDOW_MS
+    assert duration_s * 1000.0 - wait_ms - SUMMARY_SPAN_MS < SUMMARY_MIN_ACCEPTED_MS
 
     assert replay.main([str(session_id)]) == 0
 
@@ -405,7 +413,7 @@ def test_summary_gives_the_minutes_bpm_and_the_hrv_windows_rmssd_and_sdnn_near_t
 
 @pytest.mark.parametrize("bpm", WAVE_RATES_BPM)
 @pytest.mark.parametrize("seed", WAVE_SEEDS)
-def test_a_minute_that_alternates_prints_no_bpm_rmssd_or_sdnn(
+def test_a_late_wave_that_doubles_the_guess_is_withheld_with_no_bpm_rmssd_or_sdnn(
     store_url: str, capsys: pytest.CaptureFixture[str], bpm: float, seed: int
 ) -> None:
     shape = late_wave_blood_volume(
@@ -416,12 +424,16 @@ def test_a_minute_that_alternates_prints_no_bpm_rmssd_or_sdnn(
     )
     session_id = stored_recording(store_url, recording)
 
+    wave_ms = float(recording.timestamps_ms[0]) + WAVE_FROM_S * 1000.0
+    blocked = [c for c in tracked(recording).window_checks() if c.doubled]
+
     assert replay.main([str(session_id)]) == 0
 
-    fields = summary(capsys.readouterr().out)
-    assert_floor_holds(store_url, session_id, recording)
-    assert_rejected_share_holds(store_url, session_id, recording)
-    assert newest_accepted_gap_ms(store_url, session_id, recording) <= STALE_MS
+    output = capsys.readouterr()
+    fields = summary(output.out)
+    assert len(blocked) >= MIN_BLOCKED_WINDOWS
+    assert all(c.t_ms >= wave_ms for c in blocked)
+    assert after_sandbox_notice(output.err, action=SANDBOX_UNSUPPORTED_ACTION) == ""
     assert fields["bpm"] == "-"
     assert fields["rmssd"] == "-"
     assert fields["sdnn"] == "-"

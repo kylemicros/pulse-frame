@@ -4,11 +4,18 @@ from itertools import combinations
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.signal import hilbert
 
-from pulse_frame.signal.checks import check_region_pulses, check_sample_rate
+from pulse_frame.signal.checks import (
+    check_min_samples,
+    check_region_pulses,
+    check_sample_rate,
+    check_some_regions,
+)
 from pulse_frame.signal.filters import (
     PASS_HIGH_HZ,
     PASS_LOW_HZ,
+    bandpass,
     zero_phase_cross_gain,
 )
 from pulse_frame.signal.spectrum import (
@@ -27,6 +34,10 @@ CLEAN_PROMINENCE_DB = 100.0
 SUBHARMONIC_FLOOR_HZ = 0.3
 FULL_SUBHARMONIC_LIMIT = 0.25
 HALF_SUBHARMONIC_LIMIT = 0.4
+PHASE_LOCK_HALF_WIDTH_HZ = 0.12
+PHASE_LOCK_ORDER = 2
+PHASE_LOCK_EDGE_S = 2.0
+PHASE_LOCK_NYQUIST_SHARE = 0.95
 
 
 @dataclass(frozen=True)
@@ -141,6 +152,45 @@ def subharmonic_ratio(
         return 0.0
     corrected = gain_corrected(freqs, cross, np.append(held, peak_index), fs_hz)
     return float(corrected[:-1].max() / corrected[-1])
+
+
+def phase_lock(
+    pulses: NDArray[np.float64],
+    fs_hz: float,
+    rate_hz: float,
+    *,
+    harmonic_half_width_hz: float = PHASE_LOCK_HALF_WIDTH_HZ,
+    half_rate_half_width_hz: float = PHASE_LOCK_HALF_WIDTH_HZ,
+) -> float:
+    samples = np.asarray(pulses, dtype=np.float64)
+    check_sample_rate(fs_hz)
+    check_region_pulses(samples)
+    check_some_regions(samples)
+    edge = round(PHASE_LOCK_EDGE_S * fs_hz)
+    check_min_samples(samples.shape[1], 2 * edge + 1, "The rate/2 phase lock")
+    half = band_phases(samples, fs_hz, rate_hz / 2.0, half_rate_half_width_hz)
+    full = band_phases(samples, fs_hz, rate_hz, harmonic_half_width_hz)
+    shift = full[:, edge:-edge] - 2.0 * half[:, edge:-edge]
+    per_region = np.exp(1j * shift).mean(axis=1)
+    return float(np.abs(per_region.mean()))
+
+
+def band_phases(
+    samples: NDArray[np.float64], fs_hz: float, centre_hz: float, half_width_hz: float
+) -> NDArray[np.float64]:
+    banded = np.stack(
+        [
+            bandpass(
+                row,
+                fs_hz,
+                centre_hz - half_width_hz,
+                min(centre_hz + half_width_hz, PHASE_LOCK_NYQUIST_SHARE * fs_hz / 2.0),
+                PHASE_LOCK_ORDER,
+            )
+            for row in samples
+        ]
+    )
+    return np.angle(hilbert(banded, axis=1))
 
 
 def gain_corrected(

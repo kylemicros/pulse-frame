@@ -10,13 +10,15 @@ from scipy.signal import find_peaks
 from pulse_frame.signal.checks import (
     check_rate,
     check_region_pulses,
+    check_region_snrs,
+    check_region_weights,
     check_sample_flags,
     check_sample_rate,
     check_signal,
     check_timestamp,
     check_timestamp_array,
 )
-from pulse_frame.signal.filters import PASS_HIGH_HZ, bandpass
+from pulse_frame.signal.filters import PASS_HIGH_HZ, bandpass, highpass
 from pulse_frame.signal.resample import resample_uniform
 from pulse_frame.signal.tracker import MAX_GAP_MS
 
@@ -43,6 +45,11 @@ MIN_TEMPLATE_CORRELATION = 0.6
 MIN_TEMPLATE_BEATS = 3
 MIN_SNR_CYCLES = 12
 CYCLE_POINTS = 64
+BEAT_BAND_LOW_SHARE = 0.7
+BEAT_BAND_ORDER = 6
+BREATHING_SIDEBAND_HZ = 0.4
+REGION_WEIGHT_FLOOR = 1e-9
+WEIGHT_SNR_LIMIT_DB = 300.0
 REJECTION_ORDER: tuple[IntervalFlag, ...] = (
     "gap",
     "motion",
@@ -96,6 +103,50 @@ def rate_band(
     return bandpass(values, fs_hz, low_hz, high_hz, RATE_BAND_ORDER)
 
 
+def beat_band(
+    values: NDArray[np.float64], rate_hz: float, fs_hz: float = 30.0
+) -> NDArray[np.float64]:
+    check_rate(rate_hz, HIGHEST_RATE_HZ)
+    return highpass(values, fs_hz, beat_band_edge_hz(rate_hz), BEAT_BAND_ORDER)
+
+
+def beat_band_edge_hz(rate_hz: float) -> float:
+    share_hz = BEAT_BAND_LOW_SHARE * rate_hz
+    below_breathing_hz = rate_hz - BREATHING_SIDEBAND_HZ
+    if below_breathing_hz <= 0.0:
+        return share_hz
+    return min(share_hz, below_breathing_hz)
+
+
+def timing_pulse(
+    regions: NDArray[np.float64],
+    weights: NDArray[np.float64],
+    rate_hz: float,
+    fs_hz: float = 30.0,
+) -> NDArray[np.float64]:
+    pulses = np.asarray(regions, dtype=np.float64)
+    check_region_pulses(pulses)
+    shares = np.asarray(weights, dtype=np.float64)
+    check_region_weights(shares, pulses.shape[0])
+    return beat_band(shares @ pulses, rate_hz, fs_hz)
+
+
+def region_weights(snrs_db: NDArray[np.float64]) -> NDArray[np.float64]:
+    snrs = np.asarray(snrs_db, dtype=np.float64)
+    check_region_snrs(snrs)
+    unbounded = np.isposinf(snrs)
+    if unbounded.any():
+        return unbounded.astype(np.float64) / np.count_nonzero(unbounded)
+    bounded = np.where(
+        np.isfinite(snrs),
+        np.clip(snrs, -WEIGHT_SNR_LIMIT_DB, WEIGHT_SNR_LIMIT_DB),
+        snrs,
+    )
+    power = np.power(10.0, bounded / 10.0)
+    raw = np.sqrt(power) * np.sqrt(1.0 + power) + REGION_WEIGHT_FLOOR
+    return raw / raw.sum()
+
+
 def guide_peaks(
     guide: NDArray[np.float64], rate_hz: float, fs_hz: float
 ) -> NDArray[np.intp]:
@@ -107,23 +158,34 @@ def guide_peaks(
 def cross_region_snr_db(
     regions: NDArray[np.float64], rate_hz: float, fs_hz: float = 30.0
 ) -> float:
+    return float(np.max(region_snrs_db(regions, rate_hz, fs_hz), initial=-math.inf))
+
+
+def region_snrs_db(
+    regions: NDArray[np.float64], rate_hz: float, fs_hz: float = 30.0
+) -> NDArray[np.float64]:
     check_rate(rate_hz, HIGHEST_RATE_HZ)
     check_sample_rate(fs_hz)
     pulses = np.asarray(regions, dtype=np.float64)
     check_region_pulses(pulses)
     if pulses.shape[0] < MIN_SNR_REGIONS:
-        return -math.inf
+        return np.full(pulses.shape[0], -math.inf)
     blood = -pulses
-    return max(
-        cycle_snr_db(
-            held_out,
-            guide_peaks(
-                rate_band(np.delete(blood, index, axis=0).mean(axis=0), rate_hz, fs_hz),
-                rate_hz,
-                fs_hz,
-            ),
-        )
-        for index, held_out in enumerate(blood)
+    return np.array(
+        [
+            cycle_snr_db(
+                held_out,
+                guide_peaks(
+                    rate_band(
+                        np.delete(blood, index, axis=0).mean(axis=0), rate_hz, fs_hz
+                    ),
+                    rate_hz,
+                    fs_hz,
+                ),
+            )
+            for index, held_out in enumerate(blood)
+        ],
+        dtype=np.float64,
     )
 
 
