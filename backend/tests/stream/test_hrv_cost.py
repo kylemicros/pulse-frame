@@ -1,3 +1,4 @@
+import gc
 import time
 from collections.abc import Callable
 
@@ -7,6 +8,7 @@ import pytest
 from pulse_frame.signal.live import LiveHrv
 from pulse_frame.signal.rhythm import MinuteLook, RhythmTracker
 from pulse_frame.signal.summary import SAMPLE_HOLE_MS
+from pulse_frame.signal.tracker import RegionColours
 from pulse_frame.stream.replies import hrv_message
 from tests.counted_runs import WARMED_UP_RUNS
 from tests.frames import SEED
@@ -36,10 +38,24 @@ CASES = [
 
 
 def per_frame_ms(recording: Recording, force_rhythm: bool) -> list[float]:
+    samples = recording.samples()
+    collector_was_on = gc.isenabled()
+    gc.collect()
+    gc.disable()
+    try:
+        return timed_frames(samples, force_rhythm)
+    finally:
+        if collector_was_on:
+            gc.enable()
+
+
+def timed_frames(
+    samples: list[tuple[float, RegionColours]], force_rhythm: bool
+) -> list[float]:
     live = LiveHrv()
     costs: list[float] = []
     last_reading_ms: int | None = None
-    for timestamp, colours in recording.samples():
+    for timestamp, colours in samples:
         t_ms = round(timestamp)
         due = last_reading_ms is None or t_ms - last_reading_ms >= READING_INTERVAL_MS
         started = time.thread_time()
