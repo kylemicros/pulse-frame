@@ -4,6 +4,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from pulse_frame.signal.beats import Interval
+from tests.signal.beat_synthetic import beat_cycles
 from tests.signal.synthetic import (
     MOTION_STEP_GAIN,
     PULSE_DEPTH,
@@ -229,3 +230,36 @@ def matched_ibi_errors(
     offset_ms = float(np.median(edges - truth_ms[nearest_indices(edges, truth_ms)]))
     first = nearest_indices(starts - offset_ms, truth_ms)
     return (ends - starts) - (truth_ms[first + 1] - truth_ms[first])
+
+
+def harmonic_face(
+    bpm: float,
+    harmonic_ratio: float,
+    face_snr_db: float,
+    seed: int,
+    duration_s: float,
+    sdnn_ms: float | None = None,
+) -> Face:
+    rng = np.random.default_rng(seed)
+    timestamps = webcam_timestamps(rng, duration_s)
+    seconds = (timestamps - timestamps[0]) / 1000.0
+    beats = true_beats(rng, bpm, float(timestamps[0]), float(timestamps[-1]), sdnn_ms)
+    angle = 2.0 * np.pi * beat_cycles(timestamps, beats)
+    blood = np.cos(angle) + harmonic_ratio * np.cos(
+        2.0 * angle + rng.uniform(0.0, 2.0 * np.pi)
+    )
+    light = -(blood - blood.mean()) / blood.std()
+    snrs = face_snr_db + rng.permutation(REGION_SNR_OFFSETS_DB)
+    noises = region_noise(rng, timestamps.size)
+    colours = [
+        skin_colours(
+            rng,
+            seconds,
+            light + noise * np.sqrt(in_band(light).var() / 10.0 ** (snr / 10.0)),
+            dc,
+        )
+        for snr, dc, noise in zip(snrs, REGION_DC, noises, strict=True)
+    ]
+    return Face(
+        recording=Recording(timestamps, np.stack(colours, axis=1)), beats_ms=beats
+    )

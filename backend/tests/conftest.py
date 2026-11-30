@@ -13,8 +13,18 @@ from numpy.typing import NDArray  # noqa: E402
 
 from pulse_frame.vision.model import ensure_model  # noqa: E402
 from tests import database  # noqa: E402
+from tests.sharding import (  # noqa: E402
+    SHARD_VARIABLE,
+    SHARDS_VARIABLE,
+    BadTestShardError,
+    ShardChoice,
+    bad_shard_message,
+    shard_choice,
+    shard_of,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures"
+SHARD_CHOICE = pytest.StashKey[ShardChoice | None]()
 UNSANDBOXED_ACTION = (
     "Run the backend tests on macOS, where the loopback-only sandbox applies;"
     " only GitHub Actions on Linux may run them unsandboxed."
@@ -28,12 +38,32 @@ def is_linux_ci() -> bool:
     )
 
 
-def pytest_configure() -> None:
+def pytest_configure(config: pytest.Config) -> None:
     if not SESSION_SANDBOX.applied and not is_linux_ci():
         pytest.exit(
             f"{SESSION_SANDBOX.code}: {SESSION_SANDBOX.reason} {UNSANDBOXED_ACTION}",
             returncode=pytest.ExitCode.USAGE_ERROR,
         )
+    try:
+        config.stash[SHARD_CHOICE] = shard_choice(os.environ)
+    except BadTestShardError as error:
+        pytest.exit(bad_shard_message(error), returncode=pytest.ExitCode.USAGE_ERROR)
+
+
+def pytest_collection_modifyitems(
+    config: pytest.Config, items: list[pytest.Item]
+) -> None:
+    choice = config.stash.get(SHARD_CHOICE, None)
+    if choice is None:
+        return
+    kept: list[pytest.Item] = []
+    dropped: list[pytest.Item] = []
+    for item in items:
+        mine = shard_of(item.nodeid, choice.total) == choice.index
+        (kept if mine else dropped).append(item)
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+    items[:] = kept
 
 
 def pytest_report_header() -> str:
@@ -54,6 +84,12 @@ def face_model() -> Path:
 @pytest.fixture(autouse=True)
 def no_database_url(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(database.URL_VARIABLE, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def no_shard_variables(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(SHARD_VARIABLE, raising=False)
+    monkeypatch.delenv(SHARDS_VARIABLE, raising=False)
 
 
 @pytest.fixture(scope="session")

@@ -15,9 +15,49 @@ defaults:
     working-directory: backend
 
 jobs:
-  backend:
+  checks:
+    name: backend checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      UV_LOCKED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: "0.12.23"
+          working-directory: backend
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Dependency audit
+        run: uv audit --preview-features audit-command
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Lint
+        run: uv run ruff check
+
+      - name: Format check
+        run: uv run ruff format --check
+
+      - name: Deprecated usage
+        run: uv run ty check
+
+  tests:
+    name: backend tests (${{ matrix.shard }} of ${{ matrix.total }})
+    needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+        total: [6]
     services:
       postgres:
         image: postgres:17-alpine@sha256:a77aa70e641402a21411b92b721c58d10f23b50ae5fdd2333efd22d166e1e5f7
@@ -50,23 +90,30 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libegl1 libgles2
 
-      - name: Dependency audit
-        run: uv audit --preview-features audit-command
-
       - name: Install dependencies
         run: uv sync --locked
 
       - name: Download face model
         run: uv run python -m pulse_frame.vision.model
 
-      - name: Lint
-        run: uv run ruff check
-
-      - name: Format check
-        run: uv run ruff format --check
-
-      - name: Deprecated usage
-        run: uv run ty check
-
       - name: Tests
+        env:
+          PULSE_FRAME_TEST_SHARD: ${{ matrix.shard }}
+          PULSE_FRAME_TEST_SHARDS: ${{ matrix.total }}
         run: uv run pytest
+
+  backend:
+    if: ${{ always() }}
+    needs: [checks, tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass
+        working-directory: .
+        env:
+          CHECKS_RESULT: ${{ needs.checks.result }}
+          TESTS_RESULT: ${{ needs.tests.result }}
+        run: |
+          echo "checks: $CHECKS_RESULT, tests: $TESTS_RESULT"
+          test "$CHECKS_RESULT" = success
+          test "$TESTS_RESULT" = success
