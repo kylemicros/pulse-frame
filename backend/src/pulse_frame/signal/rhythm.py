@@ -6,21 +6,21 @@ from typing import Literal
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.signal import hilbert
 
 from pulse_frame.signal.checks import (
-    check_min_samples,
     check_region_pulses,
     check_sample_rate,
     check_timestamp,
 )
 from pulse_frame.signal.cross import (
+    PHASE_LOCK_EDGE_S,
     estimate_cross_rate,
     gain_corrected,
+    phase_lock,
     region_spectra,
     whitened_cross_power,
 )
-from pulse_frame.signal.filters import PASS_HIGH_HZ, bandpass
+from pulse_frame.signal.filters import PASS_HIGH_HZ
 from pulse_frame.signal.hrv import STALE_MS, region_pulses
 from pulse_frame.signal.resample import uniform_grid
 from pulse_frame.signal.spectrum import MAIN_LOBE_BINS
@@ -44,10 +44,6 @@ MAX_LOOK_SUBHARMONIC = 0.10
 MAX_HALF_RATE_LOCK = 0.30
 MAX_ECHO_RATIO = 0.60
 ECHO_MIN_WINDOW_HZ = 0.05
-LOCK_HALF_WIDTH_HZ = 0.12
-LOCK_ORDER = 2
-LOCK_EDGE_SAMPLES = 60
-MIN_LOCK_SAMPLES = 2 * LOCK_EDGE_SAMPLES + 1
 
 
 @dataclass(frozen=True)
@@ -134,25 +130,6 @@ def passes_minute_look(look: MinuteLook, reported_bpm: float) -> bool:
     )
 
 
-def band_phases(
-    pulses: NDArray[np.float64], fs_hz: float, centre_hz: float
-) -> NDArray[np.float64]:
-    narrow = np.stack(
-        [
-            bandpass(
-                pulse,
-                fs_hz,
-                centre_hz - LOCK_HALF_WIDTH_HZ,
-                centre_hz + LOCK_HALF_WIDTH_HZ,
-                order=LOCK_ORDER,
-            )
-            for pulse in pulses
-        ]
-    )
-    phases = np.angle(hilbert(narrow, axis=1))
-    return phases[:, LOCK_EDGE_SAMPLES:-LOCK_EDGE_SAMPLES]
-
-
 def echo_ratio(pulses: NDArray[np.float64], fs_hz: float, reported_bpm: float) -> float:
     samples = np.asarray(pulses, dtype=np.float64)
     check_sample_rate(fs_hz)
@@ -183,15 +160,8 @@ def window_peak(
     return float(gain_corrected(freqs, cross, inside, fs_hz).max())
 
 
-def phase_lock(pulses: NDArray[np.float64], fs_hz: float, reported_bpm: float) -> float:
-    samples = np.asarray(pulses, dtype=np.float64)
-    check_sample_rate(fs_hz)
-    check_region_pulses(samples)
-    check_min_samples(samples.shape[1], MIN_LOCK_SAMPLES, "The half rate phase lock")
-    half = band_phases(samples, fs_hz, reported_bpm / 120.0)
-    full = band_phases(samples, fs_hz, reported_bpm / 60.0)
-    per_region = np.exp(1j * (full - 2.0 * half)).mean(axis=1)
-    return float(np.abs(per_region.mean()))
+def min_lock_samples(fs_hz: float) -> int:
+    return 2 * round(PHASE_LOCK_EDGE_S * fs_hz) + 1
 
 
 class RhythmTracker:
@@ -253,7 +223,7 @@ class RhythmTracker:
         return MinuteLook(
             rate_bpm=None if estimate is None else estimate.bpm,
             subharmonic_ratio=None if estimate is None else estimate.subharmonic_ratio,
-            phase_lock=phase_lock(pulses, self._fs_hz, reported_bpm),
+            phase_lock=phase_lock(pulses, self._fs_hz, reported_bpm / 60.0),
             moving=self._moved_since(oldest_ms, newest_ms),
             echo=echo_ratio(pulses, self._fs_hz, reported_bpm),
         )
@@ -262,7 +232,7 @@ class RhythmTracker:
         if len(times_ms) < 2:
             return False
         grid = uniform_grid(times_ms[0], times_ms[-1], self._fs_hz)
-        return grid.size >= MIN_LOCK_SAMPLES
+        return grid.size >= min_lock_samples(self._fs_hz)
 
     def _moved_since(self, oldest_ms: float, newest_ms: float) -> bool:
         return (

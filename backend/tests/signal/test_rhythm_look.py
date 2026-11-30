@@ -6,14 +6,10 @@ import pytest
 from numpy.typing import NDArray
 from scipy.signal import hilbert
 
+from pulse_frame.signal.cross import phase_lock
 from pulse_frame.signal.errors import SignalError
 from pulse_frame.signal.filters import bandpass
-from pulse_frame.signal.rhythm import (
-    MinuteLook,
-    echo_ratio,
-    passes_minute_look,
-    phase_lock,
-)
+from pulse_frame.signal.rhythm import MinuteLook, echo_ratio, passes_minute_look
 
 REPORTED_BPM = 72.0
 CLEAN_LOOK = MinuteLook(
@@ -229,7 +225,7 @@ def test_the_phase_lock_refuses_bad_input_with_its_coded_error(
     pulses: NDArray[np.float64], fs_hz: float, reported_bpm: float, code: str
 ) -> None:
     with pytest.raises(SignalError) as caught:
-        phase_lock(pulses, fs_hz, reported_bpm)
+        phase_lock(pulses, fs_hz, reported_bpm / 60.0)
 
     assert caught.value.code == code
 
@@ -238,7 +234,7 @@ def test_the_phase_lock_takes_the_shortest_input_that_survives_its_edges() -> No
     row = region_pulses()[0, :SHORTEST_SAMPLES]
     identical = np.stack([row] * len(REGION_OFFSETS))
 
-    lock = phase_lock(identical, FS_HZ, PULSE_BPM)
+    lock = phase_lock(identical, FS_HZ, PULSE_BPM / 60.0)
 
     assert lock == pytest.approx(1.0, abs=1e-9)
 
@@ -267,7 +263,7 @@ def reference_lock(
 def test_the_phase_lock_keeps_its_own_narrow_bands(reported_bpm: float) -> None:
     pulses = region_pulses()
 
-    lock = phase_lock(pulses, FS_HZ, reported_bpm)
+    lock = phase_lock(pulses, FS_HZ, reported_bpm / 60.0)
 
     narrow = reference_lock(pulses, reported_bpm, LOCK_HALF_WIDTH_HZ)
     wider = reference_lock(pulses, reported_bpm, WIDER_HALF_WIDTH_HZ)
@@ -276,7 +272,7 @@ def test_the_phase_lock_keeps_its_own_narrow_bands(reported_bpm: float) -> None:
 
 
 def test_a_pulse_read_at_double_its_rate_is_phase_locked_to_its_half_rate() -> None:
-    lock = phase_lock(region_pulses(), FS_HZ, 2.0 * PULSE_BPM)
+    lock = phase_lock(region_pulses(), FS_HZ, 2.0 * PULSE_BPM / 60.0)
 
     assert lock >= LOCKED, lock
 
@@ -291,6 +287,6 @@ def test_a_pulse_read_at_double_its_rate_is_phase_locked_to_its_half_rate() -> N
 def test_a_reading_at_the_true_rate_shows_no_half_rate_phase_lock(
     echo_only: bool, reported_bpm: float
 ) -> None:
-    lock = phase_lock(region_pulses(echo_only), FS_HZ, reported_bpm)
+    lock = phase_lock(region_pulses(echo_only), FS_HZ, reported_bpm / 60.0)
 
     assert lock < LOCK_LIMIT, lock
