@@ -8,6 +8,7 @@ from pulse_frame.signal.tracker import UPDATE_INTERVAL_MS
 from pulse_frame.tools import replay
 from tests.counted_runs import (
     CLEAN_SD,
+    RHYTHM_RUNS,
     TOO_WEAK_SD,
     WARMED_UP_RUNS,
     counted_from_ms,
@@ -36,6 +37,8 @@ TICK_RUN_S = 130.0
 LONG_HOLE_RUN_S = 150.0
 LONG_HOLE_AT_S = 100.0
 LONG_HOLE_MS = 900
+MOVED_BEFORE_END_MS = 30_000
+BEAT_OR_NO_READING_RUNS = [kind for kind in WARMED_UP_RUNS if kind not in RHYTHM_RUNS]
 
 
 def fed(recording: Recording) -> LiveHrv:
@@ -64,8 +67,8 @@ def test_counting_starts_sixty_seconds_after_the_first_frame_even_without_a_face
     assert live.counted_from_ms == FIRST_MS + COUNTED_AFTER_MS
 
 
-@pytest.mark.parametrize("kind", list(WARMED_UP_RUNS), ids=list(WARMED_UP_RUNS))
-def test_the_live_summary_and_decision_equal_the_replay_of_the_same_frames(
+@pytest.mark.parametrize("kind", BEAT_OR_NO_READING_RUNS, ids=BEAT_OR_NO_READING_RUNS)
+def test_without_a_rhythm_reading_the_live_result_equals_the_replay_of_its_frames(
     kind: str,
 ) -> None:
     live = fed(WARMED_UP_RUNS[kind]())
@@ -194,16 +197,22 @@ def test_both_samples_beside_a_hole_flag_the_intervals_near_them_low_quality() -
 def test_a_reading_that_came_out_keeps_a_later_sub_floor_stretch_from_a_decision() -> (
     None
 ):
-    result = replayed("reading_then_under_the_floor")
-    replayed_summary = replay.summarise(result)
+    frames = frames_of(WARMED_UP_RUNS["reading_then_under_the_floor"]())
+    moved_ms = next(t for t, _ in frames if t >= frames[-1][0] - MOVED_BEFORE_END_MS)
+    live = LiveHrv()
 
-    live = fed(WARMED_UP_RUNS["reading_then_under_the_floor"]())
+    for t_ms, colours in frames:
+        live.add(t_ms, colours, moving=t_ms == moved_ms)
 
-    assert result.readings
+    newest_ms = live.newest_ms
+    counted_ms = live.counted_from_ms
+    assert newest_ms is not None
+    assert counted_ms is not None
+    counted = summary.counted_checks(live.window_checks(), counted_ms)
+    assert live.rhythm().bpm is None
+    assert live.summary().bpm is None
+    assert live.had_reading
     assert live.no_reading() is None
     assert (
-        summary.decide_no_reading(
-            replayed_summary, result.window_checks, result.newest_ms, False
-        )
-        is not None
+        summary.decide_no_reading(live.summary(), counted, newest_ms, False) is not None
     )

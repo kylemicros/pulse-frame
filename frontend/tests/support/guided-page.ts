@@ -411,7 +411,11 @@ export async function setHrvAndConfirm(page: Page, backend: MockBackend, fields:
     .not.toBeNull();
 }
 
-export type TermLabel = 'Beat to beat variation' | 'Overall rhythm variation' | 'Heart rate';
+export type TermLabel =
+  | 'Beat to beat variation'
+  | 'Overall rhythm variation'
+  | 'Heart rate'
+  | 'Heart rate, from the rhythm';
 
 export function termLines(scope: Locator, label: TermLabel): Promise<string[]> {
   return scope.evaluate((root, term) => {

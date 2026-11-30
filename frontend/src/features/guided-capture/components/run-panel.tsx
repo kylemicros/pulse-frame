@@ -7,7 +7,7 @@ import { RunPlanList } from "@/features/guided-capture/components/run-plan-list"
 import { RunProgress } from "@/features/guided-capture/components/run-progress"
 import { SetupCheckPrompt } from "@/features/guided-capture/components/setup-check-prompt"
 import { SetupCheckStatus } from "@/features/guided-capture/components/setup-check-status"
-import { WATCH_TIP } from "@/features/guided-capture/lib/run-copy"
+import { RESULT_LEAD, RESULT_TITLE, WATCH_TIP } from "@/features/guided-capture/lib/run-copy"
 import type { GuidedState, Stage } from "@/features/guided-capture/types"
 
 const HEADLINE = "text-2xl leading-tight font-bold md:text-[1.75rem]"
@@ -105,27 +105,33 @@ export function RunPanel({
   }
   if (stage === "result" && state.result !== null) {
     const { result } = state
-    const reading = result.kind === "reading"
+    if (result.kind === "reading") {
+      return (
+        <PanelLayout
+          label="Run details"
+          wide={wide}
+          head={<h2 className={HEADLINE}>{RESULT_TITLE[result.basis]}</h2>}
+          main={
+            <>
+              <p>{RESULT_LEAD[result.basis]}</p>
+              <p>{WATCH_TIP}</p>
+            </>
+          }
+          readout={readout}
+        />
+      )
+    }
     return (
       <PanelLayout
         label="Run details"
         wide={wide}
         head={
           <>
-            <h2 className={HEADLINE}>{reading ? "Done. Nice sitting." : "Done, but no reading this time."}</h2>
-            {reading ? null : <p>{`${result.why.message} ${result.why.action}`}</p>}
+            <h2 className={HEADLINE}>Done, but no reading this time.</h2>
+            <p>{`${result.why.message} ${result.why.action}`}</p>
           </>
         }
-        main={
-          <>
-            {reading ? <p>90 seconds of holding still, which is harder than it sounds.</p> : null}
-            {reading ? (
-              <p>{WATCH_TIP}</p>
-            ) : (
-              <p className="font-mono text-sm text-(--ds-muted)">{`Ref: ${result.why.code}`}</p>
-            )}
-          </>
-        }
+        main={<p className="font-mono text-sm text-(--ds-muted)">{`Ref: ${result.why.code}`}</p>}
         readout={readout}
       />
     )

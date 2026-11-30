@@ -9,7 +9,7 @@ import {
   startRun,
   VARIATION_LINE,
 } from './guided-page';
-import { hrv, MockBackend, type Hrv } from './mock-backend';
+import { hrv, MockBackend, rhythmHrv, type Hrv } from './mock-backend';
 import { endVideoTracks, spyOnCamera } from './page-helpers';
 
 export const IDLE_HEADLINE = 'Sit still. Your face does the rest.';
@@ -32,6 +32,24 @@ export const FAINT_NO_READING = hrv({
   why: 'faint_pulse',
   clear_percent: 38.2,
 });
+export function bpmLine(value: number) {
+  return expect.stringMatching(new RegExp(`^${value} ?BPM$`));
+}
+
+export function ms(value: number) {
+  return expect.stringMatching(new RegExp(`^${value} ?ms$`));
+}
+
+export const RHYTHM_READING = rhythmHrv(66.5, 14);
+export const RHYTHM_BPM = 67;
+export const RHYTHM_LABEL = 'Heart rate, from the rhythm';
+export const RHYTHM_WINDOW_LINE =
+  'From the steady repeat of your pulse over about the last counted minute, not from single beats.';
+export const RHYTHM_TITLE = 'Done. Read from the rhythm.';
+export const RHYTHM_LEAD =
+  'Your beats were too faint to time one by one, but your pulse kept a steady rhythm, so the heart rate comes from that. The variation numbers need single beats, so they sit this one out.';
+export const RHYTHM_SPOKEN = 'Done. Heart rate 67 beats per minute, read from the rhythm.';
+export const WATCH_TIP = /^Checking against a watch\?/;
 export const FAINT_LEAD =
   'Your pulse showed clearly in only 38% of the counted part. Face a window so the light is even, hold still, then press Start again.';
 
@@ -41,6 +59,8 @@ export function resultHero(page: Page) {
     hero,
     finished: hero.getByText(RUN_FINISHED_LINE, { exact: true }),
     heartRateLabel: hero.getByText('Heart rate', { exact: true }),
+    rhythmLabel: hero.getByText(RHYTHM_LABEL, { exact: true }),
+    rhythmWindowLine: hero.getByText(RHYTHM_WINDOW_LINE, { exact: true }),
     number: (bpm: number): Locator => hero.getByText(String(bpm), { exact: true }),
     noReading: hero.getByText('No reading this time', { exact: true }),
     variationLine: hero.getByText(VARIATION_LINE, { exact: true }),

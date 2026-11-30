@@ -73,18 +73,20 @@ def hrv_message(
 ) -> Message:
     decision = sendable(no_reading)
     low, high = sendable_range(summary)
+    bpm = finite(summary.bpm)
     return {
         "type": "hrv",
         "t": capture_ms,
         "rmssd_ms": rounded(finite(summary.rmssd_ms), HRV_PLACES),
         "sdnn_ms": rounded(finite(summary.sdnn_ms), HRV_PLACES),
-        "minute_bpm": rounded(finite(summary.bpm), BPM_PLACES),
+        "minute_bpm": rounded(bpm, BPM_PLACES),
         "minute_count": summary.count,
         "bpm_low": rounded(low, BPM_PLACES),
         "bpm_high": rounded(high, BPM_PLACES),
         "no_reading": None if decision is None else decision.code,
         "why": None if decision is None else decision.why,
         "clear_percent": None if decision is None else decision.clear_percent,
+        "basis": None if bpm is None else summary.basis,
     }
 
 

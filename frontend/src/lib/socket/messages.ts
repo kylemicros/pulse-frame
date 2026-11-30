@@ -45,6 +45,8 @@ export type NoReadingCode = "SIGNAL_TOO_WEAK" | "READING_FLOOR_NOT_CLEARED"
 
 export type NoReadingWhy = "face_left_view" | "faint_pulse"
 
+export type ReadingBasis = "beats" | "rhythm"
+
 export type HrvMessage = {
   type: "hrv"
   t: number
@@ -57,6 +59,7 @@ export type HrvMessage = {
   no_reading: NoReadingCode | null
   why: NoReadingWhy | null
   clear_percent: number | null
+  basis: ReadingBasis | null
 }
 
 export type ServerMessage = FrameMessage | PulseMessage | BpmMessage | HrvMessage | ErrorMessage
@@ -140,6 +143,19 @@ function hasHrvRange(value: Fields): boolean {
   return isFiniteNumber(low) && isFiniteNumber(high) && isFiniteNumber(bpm) && low <= bpm && bpm <= high
 }
 
+const RHYTHM_EMPTY = ["rmssd_ms", "sdnn_ms", "bpm_low", "bpm_high"] as const
+
+function hasHrvBasis(value: Fields): boolean {
+  const { basis } = value
+  if (value.minute_bpm === null) {
+    return basis === null
+  }
+  if (basis === "rhythm") {
+    return RHYTHM_EMPTY.every((key) => value[key] === null)
+  }
+  return basis === "beats"
+}
+
 function isHrv(value: Fields): boolean {
   return (
     isFiniteNumber(value.t) &&
@@ -148,7 +164,8 @@ function isHrv(value: Fields): boolean {
     value.minute_count >= 0 &&
     HRV_NUMBERS.every((key) => isNumberOrNull(value[key])) &&
     hasHrvNoReading(value) &&
-    hasHrvRange(value)
+    hasHrvRange(value) &&
+    hasHrvBasis(value)
   )
 }
 

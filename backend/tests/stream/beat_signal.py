@@ -1,5 +1,6 @@
 import logging
 import math
+import threading
 from collections.abc import Collection, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -17,6 +18,7 @@ from pulse_frame.signal.hrv import (
     touching_runs,
 )
 from pulse_frame.signal.live import LiveHrv
+from pulse_frame.signal.rhythm import NO_RHYTHM, RhythmReading
 from pulse_frame.signal.summary import NoReading
 from pulse_frame.signal.tracker import RegionColours
 from tests.signal.synthetic import Recording, region_colours
@@ -47,7 +49,7 @@ CHECK_MEASURES = (
     "unmeasured_share",
     "median_snr_db",
 )
-SIGNAL_WHOLES = ("checks",)
+SIGNAL_WHOLES = ("checks", "rhythm_ok")
 FLAGS_01 = ("bpm_shown", "had_reading")
 NO_READING_CODES = frozenset({"none", "SIGNAL_TOO_WEAK", "READING_FLOOR_NOT_CLEARED"})
 GATES = frozenset({"none", "alternates", "too_many_rejected", "stale", "unchecked"})
@@ -63,7 +65,13 @@ HRV_GATES = frozenset(
         "floor",
     }
 )
-WORDS = {"code": NO_READING_CODES, "gate": GATES, "hrv_gate": HRV_GATES}
+RHYTHM_GATES = frozenset({"pass", "count", "spread", "age", "look"})
+WORDS = {
+    "code": NO_READING_CODES,
+    "gate": GATES,
+    "hrv_gate": HRV_GATES,
+    "rhythm_gate": RHYTHM_GATES,
+}
 SIGNAL_FIELDS = frozenset({*CHECK_MEASURES, *SIGNAL_WHOLES, *FLAGS_01, *WORDS})
 FRAME_WHOLES = ("sample_frames", "moving_frames", "gaps_over_100ms")
 FRAME_MEASURES = ("step_p50_ms", "step_p95_ms", "fps")
@@ -71,6 +79,7 @@ FRAME_FIELDS = frozenset({*FRAME_WHOLES, *FRAME_MEASURES})
 ALLOWED_FIELDS = frozenset({"event", *SIGNAL_FIELDS, *FRAME_FIELDS})
 JITTER_MS = 4
 CHANNELS = 9
+WORKER_THREAD_NAME = "AnyIO worker thread"
 
 type Expected = dict[str, float | str]
 
@@ -84,6 +93,7 @@ class SignalSnapshot:
     no_reading: NoReading | None = None
     bpm_shown: bool = False
     had_reading: bool = False
+    rhythm: RhythmReading = NO_RHYTHM
 
 
 @dataclass(frozen=True)
@@ -123,7 +133,20 @@ class PulsedLiveHrv(LiveHrv):
                 no_reading=self.no_reading(),
                 bpm_shown=self.summary().bpm is not None,
                 had_reading=self.had_reading,
+                rhythm=self.rhythm(),
             )
+
+
+class ThreadNotingLiveHrv(PulsedLiveHrv):
+    def __init__(self, face: Recording) -> None:
+        super().__init__(face, frozenset())
+        self.rhythm_calls: list[tuple[bool, float | None]] = []
+
+    @override
+    def rhythm(self) -> RhythmReading:
+        in_worker = threading.current_thread().name == WORKER_THREAD_NAME
+        self.rhythm_calls.append((in_worker, self.newest_ms))
+        return super().rhythm()
 
 
 class PulsedHrvFactory:
@@ -258,6 +281,8 @@ def expected_signal(snapshot: SignalSnapshot) -> Expected:
     newest = snapshot.checks[-1] if snapshot.checks else None
     no_reading = snapshot.no_reading
     return {
+        "rhythm_ok": float(snapshot.rhythm.ok_count),
+        "rhythm_gate": snapshot.rhythm.gate,
         "snr_db": math.nan if newest is None else newest.snr_db,
         "snr_age_ms": math.nan if newest is None else snapshot.newest_ms - newest.t_ms,
         "checks": float(len(minute)),

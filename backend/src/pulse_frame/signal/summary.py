@@ -25,6 +25,7 @@ from pulse_frame.signal.hrv import (
 
 type NoReadingCode = Literal["SIGNAL_TOO_WEAK", "READING_FLOOR_NOT_CLEARED"]
 type NoReadingWhy = Literal["face_left_view", "faint_pulse"]
+type ReadingBasis = Literal["beats", "rhythm"]
 
 SAMPLE_HOLE_MS = 100.0
 SUMMARY_SPAN_MS = 60_000.0
@@ -43,6 +44,7 @@ class Summary:
     sdnn_minutes: tuple[int, ...] = ()
     bpm_low: float | None = None
     bpm_high: float | None = None
+    basis: ReadingBasis = "beats"
 
 
 @dataclass(frozen=True)

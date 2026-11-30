@@ -22,6 +22,7 @@ from tests.stream.beat_signal import (
     PulsedHrvFactory,
     PulsedLiveHrv,
     Second,
+    ThreadNotingLiveHrv,
     assert_allowed_values,
     assert_close_values,
     assert_lines_on_their_frames,
@@ -101,6 +102,7 @@ FAILING_RUN_S = 22.0
 FAILING_RUN_FRAMES = 460
 FAILING_FROM_MS = 14_000
 FAILING_TO_MS = 15_600
+WARM_RUN_S = 128.0
 
 
 @dataclass(frozen=True)
@@ -316,6 +318,44 @@ def test_a_session_counted_for_about_20_seconds_logs_no_close_line(
     assert len(beat_signal_records(log_records)) == len(seconds_of(times))
     assert "connection_closed" in event_names(log_records)
     assert close_records(log_records) == []
+
+
+def test_the_line_reads_a_rhythm_reading_the_worker_already_computed(
+    factory: ProcessorFactory,
+    clock: FakeClock,
+    blank_jpeg: bytes,
+    log_records: list[logging.LogRecord],
+) -> None:
+    face = realistic_face(BPM, FACE_SNR_DB, SEED, FACE_RUN_S).recording
+    steps = jittered_steps(np.random.default_rng(SEED), WARM_RUN_S, FAST_STEP_MS)
+    times = capture_times(int(face.timestamps_ms[0]) + LEAD_MS, steps)
+    built: list[ThreadNotingLiveHrv] = []
+
+    def noting_factory() -> ThreadNotingLiveHrv:
+        live = ThreadNotingLiveHrv(face)
+        built.append(live)
+        return live
+
+    app = create_app(
+        processor_factory=factory,
+        clock=clock,
+        hrv_factory=noting_factory,
+        diagnostics=True,
+    )
+    with open_stream(app, clock) as stream:
+        send_counting_lines(stream, times, [blank_jpeg] * len(times), log_records)
+
+    (live,) = built
+    lines = [line_fields(r.getMessage()) for r in beat_signal_records(log_records)]
+    warmed = {newest for in_worker, newest in live.rhythm_calls if in_worker}
+    cold = [
+        newest
+        for in_worker, newest in live.rhythm_calls
+        if not in_worker and newest not in warmed
+    ]
+    assert len(lines) == len(seconds_of(times))
+    assert any(line["rhythm_gate"] == "pass" for line in lines), lines[-1]
+    assert cold == []
 
 
 def test_no_line_is_logged_unless_diagnostics_are_turned_on(

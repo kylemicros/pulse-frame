@@ -30,13 +30,14 @@ export const initialGuidedState: GuidedState = {
 function runResult(monitor: MonitorState, end: number): RunResult {
   const { variation } = monitor
   const last = monitor.link === "live" && variation !== null && end - variation.t <= RESULT_FRESH_MS ? variation : null
-  if (last === null || last.minute_bpm === null) {
+  if (last === null || last.minute_bpm === null || last.basis === null) {
     return { kind: "none", why: noReadingReason(last), clearPercent: last?.clear_percent ?? null }
   }
   const low = last.bpm_low === null ? null : Math.floor(last.bpm_low)
   const high = last.bpm_high === null ? null : Math.ceil(last.bpm_high)
   return {
     kind: "reading",
+    basis: last.basis,
     bpm: Math.round(last.minute_bpm),
     likely: low !== null && high !== null && low < high ? { low, high } : null,
     beatToBeatMs: last.rmssd_ms === null ? null : Math.round(last.rmssd_ms),

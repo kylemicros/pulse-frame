@@ -1,4 +1,4 @@
-import { averageLine } from "@/features/guided-capture/lib/run-copy"
+import { averageLine, RHYTHM_WINDOW_LINE } from "@/features/guided-capture/lib/run-copy"
 import type { RunResult } from "@/features/guided-capture/types"
 
 type ResultHeartRateProps = {
@@ -22,7 +22,9 @@ export function ResultHeartRate({ result }: ResultHeartRateProps) {
           BPM
         </abbr>
       </dd>
-      <dd className="mt-1 text-lg">{averageLine(result.likely)}</dd>
+      <dd className="mt-1 text-lg">
+        {result.basis === "rhythm" ? RHYTHM_WINDOW_LINE : averageLine(result.likely)}
+      </dd>
     </>
   )
 }

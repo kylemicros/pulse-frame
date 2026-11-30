@@ -69,7 +69,12 @@ class PulseTracker:
         self._started_ms: float | None = None
         self._next_update_ms: float | None = None
         self._last_motion_ms: float | None = None
+        self._updated_ms: float | None = None
         self._reading = ACQUIRING
+
+    @property
+    def updated_ms(self) -> float | None:
+        return self._updated_ms
 
     def add(
         self,
@@ -99,6 +104,7 @@ class PulseTracker:
                 (timestamp_ms - self._next_update_ms) / UPDATE_INTERVAL_MS + 1.0
             )
             self._reading = self._estimate(timestamp_ms - self._started_ms)
+            self._updated_ms = float(timestamp_ms)
 
     def _mark_motion(self, timestamp_ms: float) -> None:
         self._last_motion_ms = timestamp_ms
