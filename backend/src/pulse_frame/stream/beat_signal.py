@@ -18,6 +18,7 @@ from pulse_frame.signal.hrv import (
     touching_runs,
 )
 from pulse_frame.signal.live import LiveHrv
+from pulse_frame.signal.rhythm import RhythmReading
 from pulse_frame.signal.summary import (
     SAMPLE_HOLE_MS,
     SUMMARY_MIN_ACCEPTED_MS,
@@ -63,6 +64,8 @@ SIGNAL_FIELDS = (
     "had_reading",
     "gate",
     "hrv_gate",
+    "rhythm_ok",
+    "rhythm_gate",
 )
 FRAME_FIELDS = (
     "sample_frames",
@@ -110,6 +113,12 @@ class FramePacer:
         self._steps: list[int] = []
         self._samples = 0
         self._moving = 0
+
+    def is_due(self, timestamp_ms: int) -> bool:
+        return (
+            self._line_ms is not None
+            and timestamp_ms - self._line_ms >= LINE_INTERVAL_MS
+        )
 
     def add(self, timestamp_ms: int, sampled: bool, moving: bool) -> FramePace | None:
         if self._line_ms is None or self._previous_ms is None:
@@ -232,6 +241,13 @@ def decision_fields(
     }
 
 
+def rhythm_fields(rhythm: RhythmReading) -> dict[str, str]:
+    return {
+        "rhythm_ok": str(rhythm.ok_count),
+        "rhythm_gate": rhythm.gate,
+    }
+
+
 def signal_fields(
     intervals: Sequence[Interval],
     checks: Sequence[WindowCheck],
@@ -241,6 +257,7 @@ def signal_fields(
     no_reading: NoReading | None,
     bpm_shown: bool,
     had_reading: bool,
+    rhythm: RhythmReading,
 ) -> dict[str, str]:
     counted = counted_of(intervals, counted_ms)
     counted_window_checks = counted_checks_of(checks, counted_ms)
@@ -253,6 +270,7 @@ def signal_fields(
         **decision_fields(no_reading, bpm_shown, had_reading),
         "gate": bpm_gate(newest_span(counted, newest_ms), newest_ms),
         "hrv_gate": hrv_gate(counted, checks, newest_ms),
+        **rhythm_fields(rhythm),
     }
     return {name: fields[name] for name in SIGNAL_FIELDS}
 
@@ -301,6 +319,7 @@ def second_line_args(pace: FramePace, live: LiveHrv, frame_ms: int) -> tuple[str
             no_reading=live.no_reading(),
             bpm_shown=live.summary().bpm is not None,
             had_reading=live.had_reading,
+            rhythm=live.rhythm(),
         ),
         **frame_fields(pace),
     }

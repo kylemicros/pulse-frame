@@ -5,9 +5,16 @@ import pytest
 
 from pulse_frame.signal.beats import Interval, IntervalFlag
 from pulse_frame.signal.hrv import NO_HRV, WindowCheck, hrv_reading
+from pulse_frame.signal.rhythm import (
+    NO_RHYTHM,
+    RhythmReading,
+    TimedReading,
+    rhythm_reading,
+)
 from pulse_frame.signal.summary import NoReading
 from pulse_frame.stream.beat_signal import close_fields, signal_fields
 from tests.signal.beat_synthetic import chain
+from tests.signal.rhythm_faces import timed
 from tests.stream.beat_signal import (
     CLOSE_FIELDS,
     SIGNAL_FIELDS,
@@ -47,12 +54,20 @@ SLOW_IBI_MS = 1_017.0
 FAST_IBI_MS = 845.0
 SLOW_PHASE_MS = 600.0
 FAST_PHASE_MS = 700.0
-SLIDE_SECONDS = 95
+SLIDE_SECONDS = 160
 SLIDE_CHAIN_MS = 200_000.0
 MOTION_EVERY_MS = 25_000.0
 MOTION_FOR_MS = 1_500.0
 PENDING_MS = 3_000.0
 STEADY_DB = 5.0
+RHYTHM_BPM = 72.0
+RHYTHM_LEAD_MS = 5_000.0
+RHYTHM_OFFSET_MS = 500.0
+QUIET_EVERY = 7
+WOBBLE_BPM = 0.8
+EXCURSION_SECONDS = range(62, 64)
+EXCURSION_BPM = 7.0
+QUIET_FROM_SECOND = 140
 
 
 def even(flags: Sequence[IntervalFlag], start_ms: float) -> list[Interval]:
@@ -78,6 +93,7 @@ def fields_of(
     no_reading: NoReading | None = None,
     bpm_shown: bool = False,
     had_reading: bool = False,
+    rhythm: RhythmReading = NO_RHYTHM,
 ) -> dict[str, str]:
     fields = signal_fields(
         intervals,
@@ -87,6 +103,7 @@ def fields_of(
         no_reading=no_reading,
         bpm_shown=bpm_shown,
         had_reading=had_reading,
+        rhythm=rhythm,
     )
     assert set(fields) == SIGNAL_FIELDS, sorted(set(fields) ^ SIGNAL_FIELDS)
     return fields
@@ -247,6 +264,35 @@ def test_the_decisions_are_logged_as_the_live_tracker_made_them(
     )
 
     assert mismatches(fields, expected) == [], fields
+
+
+RHYTHM_CASES = [
+    pytest.param(RhythmReading(30, RHYTHM_BPM, "pass"), 30.0, "pass", id="passed"),
+    pytest.param(RhythmReading(60, 101.3, "pass"), 60.0, "pass", id="60_ok_passed"),
+    pytest.param(RhythmReading(29, None, "count"), 29.0, "count", id="count"),
+    pytest.param(RhythmReading(40, None, "spread"), 40.0, "spread", id="spread"),
+    pytest.param(RhythmReading(35, None, "age"), 35.0, "age", id="age"),
+    pytest.param(RhythmReading(45, None, "look"), 45.0, "look", id="look"),
+    pytest.param(NO_RHYTHM, 0.0, "count", id="nothing_counted"),
+]
+
+
+@pytest.mark.parametrize(("rhythm", "ok", "gate"), RHYTHM_CASES)
+def test_the_rhythm_fields_log_the_minute_ok_count_and_the_gate_result_only(
+    rhythm: RhythmReading, ok: float, gate: str
+) -> None:
+    expected: Expected = {"rhythm_ok": ok, "rhythm_gate": gate}
+    snapshot = SignalSnapshot((), (), NEWEST_MS, 0.0, rhythm=rhythm)
+    truth = expected_signal(snapshot)
+    assert (truth["rhythm_ok"], truth["rhythm_gate"]) == (ok, gate)
+
+    fields = fields_of([], [], NEWEST_MS, 0.0, rhythm=rhythm)
+
+    assert mismatches(fields, expected) == [], fields
+    assert fields["rhythm_ok"].isdigit(), fields
+    if rhythm.bpm is not None:
+        shown = {f"{rhythm.bpm:g}", f"{rhythm.bpm:.1f}", f"{rhythm.bpm:.2f}"}
+        assert shown.isdisjoint(fields.values()), fields
 
 
 def alternating(count: int, end_ms: float) -> list[Interval]:
@@ -429,8 +475,23 @@ def steady_checks(newest_ms: float) -> tuple[WindowCheck, ...]:
     )
 
 
+def rhythm_trace(ibi_ms: float) -> list[TimedReading]:
+    rate_bpm = 60_000.0 / ibi_ms
+    first_ms = COUNTED_MS - RHYTHM_LEAD_MS + RHYTHM_OFFSET_MS
+    trace: list[TimedReading] = []
+    for k in range(int(RHYTHM_LEAD_MS // BEAT_MS) + SLIDE_SECONDS):
+        t_ms = first_ms + k * BEAT_MS
+        if k % QUIET_EVERY == QUIET_EVERY - 1 or k >= QUIET_FROM_SECOND:
+            trace.append(timed(t_ms, "low_quality"))
+            continue
+        lift = EXCURSION_BPM if k in EXCURSION_SECONDS else 0.0
+        trace.append(timed(t_ms, bpm=rate_bpm + WOBBLE_BPM * math.sin(k) + lift))
+    return trace
+
+
 def slide(ibi_ms: float, phase_ms: float) -> list[SignalSnapshot]:
     intervals = paced_chain(ibi_ms, phase_ms)
+    trace = rhythm_trace(ibi_ms)
     snapshots = []
     for second in range(1, SLIDE_SECONDS + 1):
         newest_ms = COUNTED_MS + second * BEAT_MS
@@ -440,6 +501,9 @@ def slide(ibi_ms: float, phase_ms: float) -> list[SignalSnapshot]:
                 steady_checks(newest_ms),
                 newest_ms,
                 COUNTED_MS,
+                rhythm=rhythm_reading(
+                    [r for r in trace if r.t_ms <= newest_ms], newest_ms, COUNTED_MS
+                ),
             )
         )
     return snapshots
@@ -447,7 +511,14 @@ def slide(ibi_ms: float, phase_ms: float) -> list[SignalSnapshot]:
 
 def logged_series(snapshots: list[SignalSnapshot]) -> list[dict[str, str]]:
     return [
-        fields_of(s.intervals, s.checks, s.newest_ms, s.counted_ms, **QUIET)
+        fields_of(
+            s.intervals,
+            s.checks,
+            s.newest_ms,
+            s.counted_ms,
+            rhythm=s.rhythm,
+            **QUIET,
+        )
         for s in snapshots
     ]
 
@@ -458,6 +529,13 @@ def test_no_line_changes_when_only_the_heart_rate_changes() -> None:
     assert truths[0] == truths[1]
     assert {truth["gate"] for truth in truths[0]} >= {"unchecked", "none"}
     assert {truth["hrv_gate"] for truth in truths[0]} >= {"too_short", "none"}
+    assert {truth["rhythm_gate"] for truth in truths[0]} == {
+        "count",
+        "pass",
+        "spread",
+        "age",
+    }
+    assert len({truth["rhythm_ok"] for truth in truths[0]}) > 2
     assert expected_close(slow[-1]) == expected_close(fast[-1])
 
     slow_lines, fast_lines = logged_series(slow), logged_series(fast)

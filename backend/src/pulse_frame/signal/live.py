@@ -1,9 +1,16 @@
 import math
 from collections import deque
+from dataclasses import replace
 
 from pulse_frame.signal.beats import Interval
 from pulse_frame.signal.checks import check_timestamp
 from pulse_frame.signal.hrv import WINDOW_MS, HrvTracker, WindowCheck
+from pulse_frame.signal.rhythm import (
+    NO_RHYTHM,
+    RhythmReading,
+    RhythmTracker,
+    TimedReading,
+)
 from pulse_frame.signal.summary import (
     NO_EARLIER,
     NO_SUMMARY,
@@ -35,6 +42,8 @@ class LiveHrv:
         self._earlier = NO_EARLIER
         self._had_reading = False
         self._summary: Summary | None = None
+        self._rhythm = RhythmTracker()
+        self._rhythm_reading: RhythmReading | None = None
 
     @property
     def counted_from_ms(self) -> float | None:
@@ -60,14 +69,36 @@ class LiveHrv:
             self._first_ms = timestamp_ms
         self._newest_ms = timestamp_ms
         self._summary = None
+        self._rhythm_reading = None
+        self._rhythm.add(timestamp_ms, regions, moving=moving)
         if regions is not None:
             self._add_sample(timestamp_ms, regions, moving)
         self._drop_older_than_window(timestamp_ms)
 
     def summary(self) -> Summary:
         if self._summary is None:
-            self._summary = self._summarised()
+            self._summary = self._with_rhythm(self._summarised())
         return self._summary
+
+    def rhythm(self) -> RhythmReading:
+        if self._newest_ms is None:
+            return NO_RHYTHM
+        if self._rhythm_reading is None:
+            self._rhythm_reading = self._rhythm.reading(
+                self._newest_ms, self.counted_from_ms
+            )
+        return self._rhythm_reading
+
+    def rhythm_readings(self) -> list[TimedReading]:
+        return self._rhythm.readings()
+
+    def _with_rhythm(self, beats: Summary) -> Summary:
+        if beats.bpm is not None:
+            return beats
+        rhythm = self.rhythm()
+        if rhythm.bpm is None:
+            return beats
+        return replace(beats, bpm=rhythm.bpm, basis="rhythm")
 
     def intervals(self) -> list[Interval]:
         unkept = [

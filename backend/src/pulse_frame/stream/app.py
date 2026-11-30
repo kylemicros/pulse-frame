@@ -103,10 +103,13 @@ def process_frame(
     jpeg: bytes,
     timestamp_ms: int,
     reading_due: bool,
+    line_due: bool = False,
 ) -> Processed:
     rgb = jpeg_rgb(jpeg)
     result = processor.process(rgb, timestamp_ms)
     live.add(timestamp_ms, result.colours, moving=result.moving)
+    if line_due:
+        warm_line_readings(live)
     if not reading_due:
         return Processed(result, None)
     return Processed(
@@ -114,6 +117,11 @@ def process_frame(
         processor.waveform(),
         hrv_message(timestamp_ms, live.summary(), live.no_reading()),
     )
+
+
+def warm_line_readings(live: LiveHrv) -> None:
+    live.rhythm()
+    live.summary()
 
 
 def wire_code(error: VisionError | SignalError) -> WireCode:
@@ -174,6 +182,7 @@ class StreamSession:
         self._admission.check_order(timestamp_ms, arrival_s)
         self._admission.admit(arrival_s)
         reading_due = self._reading_due(timestamp_ms)
+        line_due = self._pacer is not None and self._pacer.is_due(timestamp_ms)
         try:
             processed = await anyio.to_thread.run_sync(
                 process_frame,
@@ -182,8 +191,11 @@ class StreamSession:
                 jpeg_of(data),
                 timestamp_ms,
                 reading_due,
+                line_due,
             )
         except (VisionError, SignalError) as error:
+            if line_due:
+                await anyio.to_thread.run_sync(warm_line_readings, self._live)
             self._hand_over(timestamp_ms, arrival_s, None)
             code = wire_code(error)
             log.info("event=frame_failed code=%s sent=%s", error.code, code)

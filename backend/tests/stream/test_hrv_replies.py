@@ -16,11 +16,13 @@ from pulse_frame.stream.app import process_frame
 from pulse_frame.stream.replies import encoded, hrv_message
 from tests.counted_runs import (
     HALF_RATE_IBI_MS,
+    RHYTHM_RUNS,
     WARMED_UP_RUNS,
     frames_of,
     heart_rate_under_the_reading_floor,
     ramped,
 )
+from tests.frames import TRUE_BPM
 from tests.stream.wire import Message, has_places, strict_json
 
 CAPTURE_MS = 123_456
@@ -36,7 +38,10 @@ HRV_FIELDS = {
     "no_reading",
     "why",
     "clear_percent",
+    "basis",
 }
+BASES = {"beats", "rhythm"}
+RHYTHM_TOLERANCE_BPM = 2.0
 NO_READING_CODES = {"SIGNAL_TOO_WEAK", "READING_FLOOR_NOT_CLEARED"}
 WHY_CODES = {"face_left_view", "faint_pulse"}
 MINUTE_BPM = 72.04
@@ -54,6 +59,7 @@ NON_FINITE = [
     pytest.param(-math.inf, id="minus_inf"),
 ]
 DECISION_FIELDS = ("no_reading", "why", "clear_percent")
+RHYTHM_NULLS = ("rmssd_ms", "sdnn_ms", "bpm_low", "bpm_high", "no_reading")
 WIRE_NAMES = {"rmssd_ms": "rmssd_ms", "sdnn_ms": "sdnn_ms", "bpm": "minute_bpm"}
 FRAME_MS = 1_000
 NEWEST_MS = 400_000.0
@@ -65,6 +71,17 @@ READING = Summary(
     accepted_percent=100.0,
 )
 NOTHING = Summary(bpm=None, rmssd_ms=None, sdnn_ms=None, count=0, accepted_percent=None)
+RHYTHM_BPM = 64.26
+RHYTHM_COUNT = 12
+RHYTHM_SHARE = 40.0
+RHYTHM = Summary(
+    bpm=RHYTHM_BPM,
+    rmssd_ms=None,
+    sdnn_ms=None,
+    count=RHYTHM_COUNT,
+    accepted_percent=RHYTHM_SHARE,
+    basis="rhythm",
+)
 DECISIONS = [
     pytest.param(
         NoReading(code="SIGNAL_TOO_WEAK", why=None, clear_percent=None), id="weak"
@@ -103,8 +120,12 @@ def assert_contract(message: Message) -> Message:
         assert low <= bpm <= high, message
     assert message["no_reading"] in {None, *NO_READING_CODES}
     assert message["why"] in {None, *WHY_CODES}
+    assert message["basis"] in {None, *BASES}
+    assert (message["basis"] is None) == (bpm is None), message
+    if message["basis"] == "rhythm":
+        assert [message[name] for name in RHYTHM_NULLS] == [None] * 5, message
     texts = {value for value in message.values() if isinstance(value, str)}
-    assert texts <= {"hrv", *NO_READING_CODES, *WHY_CODES}, texts
+    assert texts <= {"hrv", *NO_READING_CODES, *WHY_CODES, *BASES}, texts
     return strict_json(encoded(message))
 
 
@@ -123,12 +144,46 @@ def test_an_hrv_reply_carries_the_minute_reading_rounded_to_one_place() -> None:
         "no_reading": None,
         "why": None,
         "clear_percent": None,
+        "basis": "beats",
     }
+
+
+def test_a_rhythm_reply_carries_its_heart_rate_and_says_it_is_a_rhythm_reading() -> (
+    None
+):
+    message = assert_contract(hrv_message(CAPTURE_MS, RHYTHM, None))
+
+    assert message == {
+        "type": "hrv",
+        "t": CAPTURE_MS,
+        "rmssd_ms": None,
+        "sdnn_ms": None,
+        "minute_bpm": round(RHYTHM_BPM, 1),
+        "minute_count": RHYTHM_COUNT,
+        "bpm_low": None,
+        "bpm_high": None,
+        "no_reading": None,
+        "why": None,
+        "clear_percent": None,
+        "basis": "rhythm",
+    }
+
+
+@pytest.mark.parametrize("bad", NON_FINITE)
+@pytest.mark.parametrize("kind", [READING, RHYTHM], ids=["beats", "rhythm"])
+def test_a_reply_without_a_finite_heart_rate_names_no_kind_of_reading(
+    kind: Summary, bad: float
+) -> None:
+    message = assert_contract(hrv_message(CAPTURE_MS, replace(kind, bpm=bad), None))
+
+    assert message["minute_bpm"] is None
+    assert message["basis"] is None
 
 
 def test_an_hrv_reply_without_a_reading_is_all_null_with_a_zero_count() -> None:
     message = assert_contract(hrv_message(CAPTURE_MS, NOTHING, None))
 
+    assert message["basis"] is None
     assert message["minute_count"] == 0
     assert [message[name] for name in ("rmssd_ms", "sdnn_ms", "minute_bpm")] == [
         None,
@@ -217,6 +272,7 @@ def test_a_minute_bpm_without_variation_sends_no_no_reading_decision() -> None:
         "no_reading": None,
         "why": None,
         "clear_percent": None,
+        "basis": "beats",
     }
 
 
@@ -233,6 +289,26 @@ def test_a_too_weak_live_run_builds_an_hrv_reply_with_its_code() -> None:
     assert message["t"] == frames[-1][0]
     assert message["no_reading"] == "SIGNAL_TOO_WEAK"
     assert message["minute_bpm"] is None
+    assert message["basis"] is None
+
+
+@pytest.mark.parametrize("kind", list(RHYTHM_RUNS))
+def test_a_live_run_whose_beats_fail_sends_a_rhythm_reply_near_the_true_rate(
+    kind: str,
+) -> None:
+    live = LiveHrv()
+    frames = frames_of(WARMED_UP_RUNS[kind]())
+    for t_ms, colours in frames:
+        live.add(t_ms, colours, moving=False)
+
+    message = assert_contract(
+        hrv_message(frames[-1][0], live.summary(), live.no_reading())
+    )
+
+    assert message["basis"] == "rhythm"
+    assert message["minute_bpm"] is not None
+    assert abs(message["minute_bpm"] - TRUE_BPM) <= RHYTHM_TOLERANCE_BPM
+    assert [message[name] for name in DECISION_FIELDS] == [None, None, None]
 
 
 def test_the_worker_builds_the_hrv_reply_only_when_a_reading_is_due(
@@ -297,6 +373,7 @@ def test_a_clean_live_run_sends_a_range_around_its_minute_bpm() -> None:
     )
 
     assert message["minute_bpm"] is not None
+    assert message["basis"] == "beats"
     assert message["bpm_low"] is not None
     assert message["bpm_high"] is not None
     assert message["bpm_low"] <= message["minute_bpm"] <= message["bpm_high"]

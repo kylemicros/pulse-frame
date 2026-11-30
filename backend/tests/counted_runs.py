@@ -86,6 +86,7 @@ WARMED_UP_RUNS: dict[str, Callable[[], Recording]] = {
         CLEAR_UNTIL_S, UNDER_FLOOR_SD, FADING_RUN_S
     ),
 }
+RHYTHM_RUNS = ("no_window_clears", "reading_then_under_the_floor")
 
 
 def whole_ms(recording: Recording) -> list[int]:
