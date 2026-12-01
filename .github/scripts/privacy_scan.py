@@ -17,6 +17,9 @@ PINNED_IMAGES = {
     "frontend/public/icon-maskable-512.png": "b6b8f28d9aad84a19795ef7689fda42225192d161541270541a68c5e81fc9663",
     "showcase/sample-result.png": "36706f564363a82978b61492d1f8cb613a6d5304b0810648b6defe4687046a86",
 }
+PINNED_MODELS = {
+    "frontend/src/features/face-finder/assets/face_landmarker.task": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+}
 DATA_SUFFIXES = {
     ".npz",
     ".npy",
@@ -307,7 +310,7 @@ def is_env_file(name: str) -> bool:
 
 
 def is_pinned(change: Change, data: bytes) -> bool:
-    expected = PINNED_IMAGES.get(change.path)
+    expected = PINNED_IMAGES.get(change.path, PINNED_MODELS.get(change.path))
     return expected is not None and hashlib.sha256(data).hexdigest() == expected
 
 
@@ -329,7 +332,7 @@ def type_findings(change: Change, data: bytes, where: str) -> list[Finding]:
     if is_env_file(path.name):
         return [Finding("env file", where)]
     if suffix in DATA_SUFFIXES and not is_schema_migration(change, data):
-        return [Finding("data file", where)]
+        return [] if is_pinned(change, data) else [Finding("data file", where)]
     if suffix in IMAGE_SUFFIXES:
         return [] if is_pinned(change, data) else [Finding("image", where)]
     if change.status == "A" and change.path not in SIZE_EXEMPT and len(data) > SIZE_LIMIT_BYTES:
