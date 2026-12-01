@@ -43,6 +43,7 @@ import {
 import { IDLE_CAMERA_LABEL, idleHeadline, OLD_IDLE_CAMERA_LINE } from '../../support/result-states';
 import { settingsPanel } from '../../support/settings';
 import { socketRecords } from '../../support/socket-recorder';
+import { paceUntilFaceFinderReady, recordSkinRegions } from '../../support/face-camera';
 
 type PixelReadWindow = Window & { pixelReads: { count: number } };
 
@@ -493,8 +494,10 @@ test.describe('setup check before the guided run', () => {
     page,
   }) => {
     const requests: string[] = [];
+    await recordSkinRegions(page);
     const { backend } = await openCheck(page, { light: 'behind' });
     const guided = guidedPage(page);
+    await paceUntilFaceFinderReady(page, backend);
     page.on('request', (request) => requests.push(`${request.method()} ${request.url()}`));
     page.on('websocket', (socket) => requests.push(`websocket ${socket.url()}`));
 
