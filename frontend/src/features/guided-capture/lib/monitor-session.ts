@@ -10,6 +10,7 @@ import {
   stopCamera,
   VideoFrameClock,
 } from "@/features/capture"
+import { FaceFinder } from "@/features/face-finder"
 import { plainError } from "@/features/guided-capture/lib/run-copy"
 import {
   faceBox,
@@ -53,10 +54,12 @@ export class MonitorSession {
   private holdTimer: number | undefined = undefined
   private readonly trackWatch = new AbortController()
   private readonly frameClock: VideoFrameClock
+  private readonly finder: FaceFinder
 
   constructor(video: HTMLVideoElement, emit: (event: SessionEvent) => void) {
     this.video = video
     this.emit = emit
+    this.finder = new FaceFinder()
     this.frameClock = new VideoFrameClock(video, (frameMs) => this.cameraFrame(frameMs))
   }
 
@@ -73,6 +76,7 @@ export class MonitorSession {
   }
 
   private async startSteps(): Promise<void> {
+    void this.finder.open()
     let stream: MediaStream
     try {
       stream = await openCamera()
@@ -131,6 +135,7 @@ export class MonitorSession {
     } catch {
       this.video.removeAttribute("src")
     }
+    this.finder.close()
     this.emit({ type: "ended", error })
   }
 
@@ -266,5 +271,6 @@ export class MonitorSession {
     this.lastStampMs = captureMs
     this.lastSocketSendMs = performance.now()
     this.nextStartMs = startMs + FRAME_SPACING_MS
+    this.finder.frame(this.canvas, captureMs)
   }
 }
