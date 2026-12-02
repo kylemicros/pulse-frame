@@ -16,6 +16,7 @@ from tests.pulse_goldens import (
     LONG_RUN_LIMIT,
     PIN_ABS_TOL,
     PIN_REL_TOL,
+    RESIDUE_PEAK,
     WINDOW_CASE_NAMES,
     bandpass_goldens,
     call_fault,
@@ -46,7 +47,6 @@ POS_CASES = pos_cases()
 FAULTS = fault_goldens()
 PAIRWISE_UNROLL_ROWS = 8
 PAIRWISE_BLOCK_ROWS = 128
-RESIDUE_PEAK = 1e-12
 LOOKS = ("full", "firstHalf", "secondHalf")
 
 

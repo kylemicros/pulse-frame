@@ -132,6 +132,13 @@ def stored_goldens() -> dict[str, Any]:
     return load_goldens()
 
 
+@pytest.fixture(scope="session")
+def stored_hrv_goldens() -> dict[str, Any]:
+    from tests.hrv_goldens import load_hrv_goldens
+
+    return load_hrv_goldens()
+
+
 @pytest.fixture(scope="module")
 def astronaut_rgb() -> NDArray[np.uint8]:
     rgb = load_rgb(FIXTURES / "astronaut.jpg")

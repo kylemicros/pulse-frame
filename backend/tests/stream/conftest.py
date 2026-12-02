@@ -1,6 +1,7 @@
 import logging
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -26,6 +27,13 @@ BLANK_SIDE_PX = 256
 def built_processors_closed() -> Iterator[None]:
     yield
     close_built_processors()
+
+
+@pytest.fixture(scope="session")
+def stored_hrv_clip_golden() -> dict[str, Any]:
+    from tests.hrv_goldens import load_hrv_clip_golden
+
+    return load_hrv_clip_golden()
 
 
 @pytest.fixture(scope="session")
