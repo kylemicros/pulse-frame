@@ -1,0 +1,1 @@
+{"schema":1,"generator":"backend/tests/pulse_goldens.py","parts":{"tracker":[{"name":"fake_camera_clip","frames":["pulse_clip_golden_fake_camera_clip_frames_1.json","pulse_clip_golden_fake_camera_clip_frames_2.json","pulse_clip_golden_fake_camera_clip_frames_3.json"],"updates":"pulse_clip_golden_fake_camera_clip_updates.json"}]}}

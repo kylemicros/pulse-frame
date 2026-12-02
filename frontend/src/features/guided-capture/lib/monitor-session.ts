@@ -10,8 +10,9 @@ import {
   stopCamera,
   VideoFrameClock,
 } from "@/features/capture"
-import { FaceFinder } from "@/features/face-finder"
+import { FaceFinder, type SkinRegionsDetail } from "@/features/face-finder"
 import { plainError } from "@/features/guided-capture/lib/run-copy"
+import { FrameFeed, type PulseFrame } from "@/features/pulse"
 import {
   faceBox,
   lightIn,
@@ -55,6 +56,7 @@ export class MonitorSession {
   private readonly trackWatch = new AbortController()
   private readonly frameClock: VideoFrameClock
   private readonly finder: FaceFinder
+  private readonly pulse = new FrameFeed()
 
   constructor(video: HTMLVideoElement, emit: (event: SessionEvent) => void) {
     this.video = video
@@ -271,6 +273,28 @@ export class MonitorSession {
     this.lastStampMs = captureMs
     this.lastSocketSendMs = performance.now()
     this.nextStartMs = startMs + FRAME_SPACING_MS
-    this.finder.frame(this.canvas, captureMs)
+    const found = this.finder.frame(this.canvas, captureMs)
+    this.pulse.frame(found === null ? faceNotFound(captureMs) : pulseFrameOf(found))
+  }
+}
+
+function faceNotFound(captureMs: number): PulseFrame {
+  return {
+    captureMs: Math.floor(captureMs),
+    moving: false,
+    means: { forehead: null, left_cheek: null, right_cheek: null },
+  }
+}
+
+function pulseFrameOf(detail: SkinRegionsDetail): PulseFrame {
+  const { forehead, left_cheek: leftCheek, right_cheek: rightCheek } = detail.regions
+  return {
+    captureMs: detail.captureMs,
+    moving: detail.moving,
+    means: {
+      forehead: forehead?.mean ?? null,
+      left_cheek: leftCheek?.mean ?? null,
+      right_cheek: rightCheek?.mean ?? null,
+    },
   }
 }

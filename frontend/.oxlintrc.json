@@ -399,6 +399,47 @@
     },
     {
       "files": [
+        "src/features/pulse/**"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^\\.\\.?(/|$)",
+                "message": "Use the @/ alias inside src, never a relative path."
+              },
+              {
+                "group": [
+                  "@mediapipe/tasks-vision",
+                  "@mediapipe/tasks-vision/**"
+                ],
+                "message": "The MediaPipe face finder library is used only inside src/features/face-finder. Reach it through @/features/face-finder."
+              },
+              {
+                "group": [
+                  "@/features/**",
+                  "!@/features/pulse/**"
+                ],
+                "message": "pulse is a leaf feature and imports no other feature. Move the shared code into @/lib or @/components."
+              },
+              {
+                "group": [
+                  "@/app",
+                  "@/app.*",
+                  "@/main",
+                  "@/main.*"
+                ],
+                "message": "The app and the entry are the top layer, so nothing below them imports @/app or @/main. Move the shared code into @/lib or @/components and import it from there."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
         "src/features/guided-capture/**"
       ],
       "rules": {
