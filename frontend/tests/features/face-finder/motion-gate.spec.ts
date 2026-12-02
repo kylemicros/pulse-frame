@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { expectClose, PULSE_GOLDENS, PULSE_MODULES, PULSE_TOLERANCES } from '../../support/pulse-goldens';
+import { expectClose } from '../../support/golden-parts';
+import { PULSE_GOLDENS, PULSE_MODULES, PULSE_TOLERANCES } from '../../support/pulse-goldens';
 
 type Gated = { share: number; moving: boolean };
 

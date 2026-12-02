@@ -1,7 +1,6 @@
-import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect } from '@playwright/test';
-import { FRONTEND_ROOT } from './built-preview';
+import { EXACT, FIXTURES, readIndex, readPart, type Tolerance } from './golden-parts';
 import type { PatchName } from './mock-backend';
 
 export type Rgb = [number, number, number];
@@ -122,10 +121,6 @@ export type PulseGoldens = {
   tracker: GoldenTracker[];
 };
 
-const BACKEND_ROOT = join(FRONTEND_ROOT, '..', 'backend');
-
-const FIXTURES = join(BACKEND_ROOT, 'tests', 'fixtures');
-
 export const GOLDENS_PATH = join(FIXTURES, 'pulse_goldens.json');
 
 export const CLIP_GOLDEN_PATH = join(FIXTURES, 'pulse_clip_golden.json');
@@ -139,12 +134,6 @@ type GoldenParts = { stages?: string; gates?: string[]; tracker: TrackerPart[] }
 type FramesPart = { name: string; firstFrame: number; frames: Record<string, unknown[]> };
 
 type UpdatesPart = Omit<GoldenTracker, 'frames'>;
-
-function readPart<T>(name: string): T {
-  const path = join(FIXTURES, name);
-  expect(existsSync(path), `golden part ${path}`).toBe(true);
-  return JSON.parse(readFileSync(path, 'utf8')) as T;
-}
 
 function assembledTracker(part: TrackerPart): GoldenTracker {
   const columns: Record<string, unknown[]> = {};
@@ -164,8 +153,7 @@ function assembledTracker(part: TrackerPart): GoldenTracker {
 }
 
 function readGoldens(path: string): { index: Record<string, unknown>; parts: GoldenParts; tracker: GoldenTracker[] } {
-  expect(existsSync(path), `golden index ${path}`).toBe(true);
-  const index = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown> & { parts: GoldenParts };
+  const index = readIndex<Record<string, unknown> & { parts: GoldenParts }>(path);
   return { index, parts: index.parts, tracker: index.parts.tracker.map(assembledTracker) };
 }
 
@@ -197,10 +185,6 @@ export const PULSE_MODULES = {
   motion: '/src/features/face-finder/lib/motion-gate.ts',
 } as const;
 
-export type Tolerance = { abs: number; rel: number };
-
-const EXACT: Tolerance = { abs: 0, rel: 0 };
-
 export const PULSE_TOLERANCES = {
   exact: EXACT,
   gridMs: EXACT,
@@ -224,55 +208,6 @@ export function posBound(expectedRow: number[]): Tolerance {
   return { abs: Math.min(PULSE_TOLERANCES.pos.abs, POS_PEAK_SHARE * peak), rel: 0 };
 }
 
-export function isClose(expected: number, actual: number, tolerance: Tolerance): boolean {
-  if (expected === actual) {
-    return true;
-  }
-  if (!Number.isFinite(expected) || !Number.isFinite(actual)) {
-    return false;
-  }
-  const allowed = Math.max(tolerance.abs, tolerance.rel * Math.max(Math.abs(expected), Math.abs(actual)));
-  return Math.abs(expected - actual) <= allowed;
-}
-
-export function mismatches(expected: unknown, actual: unknown, tolerance: Tolerance, path = '$'): string[] {
-  if (typeof expected === 'number' && typeof actual === 'number') {
-    return isClose(expected, actual, tolerance) ? [] : [`${path}: expected ${expected}, got ${actual}`];
-  }
-  if (Array.isArray(expected) && Array.isArray(actual)) {
-    if (expected.length !== actual.length) {
-      return [`${path}: expected length ${expected.length}, got ${actual.length}`];
-    }
-    return expected.flatMap((item, index) => mismatches(item, actual[index], tolerance, `${path}[${index}]`));
-  }
-  if (expected === actual) {
-    return [];
-  }
-  return [`${path}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`];
-}
-
-const SHOWN_MISMATCHES = 5;
-
-export function expectClose(expected: unknown, actual: unknown, tolerance: Tolerance, what: string): void {
-  const found = mismatches(expected, actual, tolerance);
-  expect(found.slice(0, SHOWN_MISMATCHES), `${what}: ${found.length} values outside the bound`).toEqual([]);
-}
-
-const ENCODED_NUMBERS: Record<string, number> = { NaN: Number.NaN, Infinity: Number.POSITIVE_INFINITY };
-
-export function decodedArgs(value: unknown): unknown {
-  if (typeof value === 'string' && value in ENCODED_NUMBERS) {
-    return ENCODED_NUMBERS[value];
-  }
-  if (Array.isArray(value)) {
-    return value.map(decodedArgs);
-  }
-  if (typeof value === 'object' && value !== null) {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, decodedArgs(item)]));
-  }
-  return value;
-}
-
 export function trackerCase(name: string): GoldenTracker {
   const found = PULSE_GOLDENS.tracker.find((golden) => golden.name === name);
   expect(found, `tracker golden ${name}`).toBeDefined();
@@ -287,10 +222,4 @@ export function windowFrames(golden: GoldenWindow): { timestampsMs: number[]; co
     timestampsMs: indices.map((index) => source.captureMs[index]),
     colours: indices.map((index) => (['forehead', 'left_cheek', 'right_cheek'] as const).flatMap((name) => source[name][index] ?? [])),
   };
-}
-
-export function percentile(values: number[], share: number): number {
-  const sorted = values.toSorted((left, right) => left - right);
-  const at = Math.min(sorted.length - 1, Math.max(0, Math.ceil(share * sorted.length) - 1));
-  return sorted[at];
 }

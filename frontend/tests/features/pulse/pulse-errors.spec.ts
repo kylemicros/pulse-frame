@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { collectPageErrors } from '../../support/page-helpers';
-import { decodedArgs, PULSE_GOLDENS, PULSE_MODULES } from '../../support/pulse-goldens';
+import { decodedArgs } from '../../support/golden-parts';
+import { PULSE_GOLDENS, PULSE_MODULES } from '../../support/pulse-goldens';
 
 const PULSE_FAILED_EVENT = 'pulse-frame:pulse-failed';
 

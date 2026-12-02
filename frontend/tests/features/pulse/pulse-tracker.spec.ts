@@ -1,9 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
+import { describeCost, expectClose } from '../../support/golden-parts';
 import {
   clipGolden,
-  expectClose,
   type GoldenTracker,
-  percentile,
   PULSE_GOLDENS,
   PULSE_MODULES,
   PULSE_TOLERANCES,
@@ -32,8 +31,6 @@ const CAP_SPACING_MS = 5;
 const CAP_START_MS = 50000;
 const COST_RUN_S = 75;
 const LOOP_GAP_MS = 33;
-const P95 = 0.95;
-const MEDIAN = 0.5;
 
 function feedCase(page: Page, golden: GoldenTracker): Promise<Fed> {
   return page.evaluate(
@@ -116,10 +113,6 @@ function trackerEstimateFrames(captureTimes: number[]): Set<number> {
     }
   });
   return frames;
-}
-
-function describeCost(what: string, spentMs: number[]): string {
-  return `${what}: median ${percentile(spentMs, MEDIAN).toFixed(1)} ms, p95 ${percentile(spentMs, P95).toFixed(1)} ms, max ${Math.max(...spentMs).toFixed(1)} ms over ${spentMs.length}`;
 }
 
 test.describe('pulse tracker in the browser', () => {

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
+import { expectClose } from '../../support/golden-parts';
 import {
-  expectClose,
   type GoldenEstimate,
   type GoldenLooks,
   type Matrix,
