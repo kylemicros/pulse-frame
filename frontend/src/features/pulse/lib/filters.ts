@@ -1,9 +1,11 @@
-import { checkSampleRate, checkSignal, checkStoredFilterRate } from "@/features/pulse/lib/checks"
+import { butterSections, type Complex, over, times } from "@/features/pulse/lib/butter"
+import { checkBand, checkCutoff, checkSampleRate, checkSignal, checkStoredFilterRate } from "@/features/pulse/lib/checks"
 import { sum } from "@/features/pulse/lib/stats"
 
 export const BANDPASS_FS_HZ = 30
 export const PASS_LOW_HZ = 0.5
 export const PASS_HIGH_HZ = 4.5
+export const BUTTERWORTH_ORDER = 4
 
 export const BANDPASS_SECTIONS: readonly (readonly number[])[] = [
   [0.01263428178224429, 0.02526856356448858, 0.01263428178224429, 1, -0.8611674802927213, 0.2318729561891663],
@@ -12,27 +14,74 @@ export const BANDPASS_SECTIONS: readonly (readonly number[])[] = [
   [1, -2, 1, 1, -1.9235227466312494, 0.9345807932846142],
 ]
 
-const PADLEN = 3 * (2 * BANDPASS_SECTIONS.length + 1)
+export type Sections = readonly (readonly number[])[]
 
-type Complex = { re: number; im: number }
+const DESIGN_CACHE_SIZE = 8
+
+const designs = new Map<string, Sections>()
+
+function remembered(key: string, design: () => Sections): Sections {
+  const known = designs.get(key)
+  if (known !== undefined) {
+    designs.delete(key)
+    designs.set(key, known)
+    return known
+  }
+  const made = design()
+  designs.set(key, made)
+  if (designs.size > DESIGN_CACHE_SIZE) {
+    const oldest = designs.keys().next()
+    if (!oldest.done) {
+      designs.delete(oldest.value)
+    }
+  }
+  return made
+}
+
+export function bandpassSections(fsHz: number, lowHz: number, highHz: number, order: number = BUTTERWORTH_ORDER): Sections {
+  checkSampleRate(fsHz)
+  checkBand(fsHz, lowHz, highHz)
+  return remembered(`bandpass ${fsHz} ${lowHz} ${highHz} ${order}`, () => butterSections(order, [lowHz, highHz], "bandpass", fsHz))
+}
+
+export function highpassSections(fsHz: number, cutoffHz: number, order: number = BUTTERWORTH_ORDER): Sections {
+  checkSampleRate(fsHz)
+  checkCutoff(fsHz, cutoffHz)
+  return remembered(`highpass ${fsHz} ${cutoffHz} ${order}`, () => butterSections(order, cutoffHz, "highpass", fsHz))
+}
 
 export function bandpass(signal: readonly number[], fsHz: number): number[] {
   checkSampleRate(fsHz)
   checkStoredFilterRate(fsHz, BANDPASS_FS_HZ)
-  checkSignal(signal)
-  if (signal.length < 2) {
-    return signal.map((value) => value - value)
-  }
-  return zeroPhase(signal, Math.min(PADLEN, signal.length - 1))
+  return zeroPhase(signal, BANDPASS_SECTIONS)
+}
+
+export function bandpassBetween(
+  signal: readonly number[],
+  fsHz: number,
+  lowHz: number,
+  highHz: number,
+  order: number = BUTTERWORTH_ORDER,
+): number[] {
+  return zeroPhase(signal, bandpassSections(fsHz, lowHz, highHz, order))
+}
+
+export function highpass(signal: readonly number[], fsHz: number, cutoffHz: number, order: number = BUTTERWORTH_ORDER): number[] {
+  return zeroPhase(signal, highpassSections(fsHz, cutoffHz, order))
 }
 
 export function zeroPhaseCrossGain(freqsHz: readonly number[], fsHz: number): number[] {
   checkSampleRate(fsHz)
   checkStoredFilterRate(fsHz, BANDPASS_FS_HZ)
-  return freqsHz.map((freqHz) => Math.hypot(...complexParts(sectionsResponse(freqHz, fsHz))) ** 4)
+  return freqsHz.map((freqHz) => Math.hypot(...sectionsResponse(freqHz, fsHz)) ** 4)
 }
 
-function zeroPhase(signal: readonly number[], padlen: number): number[] {
+export function zeroPhase(signal: readonly number[], sos: Sections): number[] {
+  checkSignal(signal)
+  if (signal.length < 2) {
+    return signal.map((value) => value - value)
+  }
+  const padlen = Math.min(3 * (2 * sos.length + 1), signal.length - 1)
   const first = signal[0]
   const last = signal.at(-1) ?? Number.NaN
   const count = signal.length
@@ -42,17 +91,17 @@ function zeroPhase(signal: readonly number[], padlen: number): number[] {
     extended[padlen + count + offset] = 2 * last - signal[count - 2 - offset]
   }
   extended.set(signal, padlen)
-  const start = steadyState()
-  const forward = filtered(extended, start, extended[0])
+  const start = steadyState(sos)
+  const forward = filtered(sos, extended, start, extended[0])
   forward.reverse()
-  const backward = filtered(forward, start, forward[0])
+  const backward = filtered(sos, forward, start, forward[0])
   backward.reverse()
   return Array.from(backward.subarray(padlen, padlen + count))
 }
 
-function steadyState(): number[][] {
+function steadyState(sos: Sections): number[][] {
   let scale = 1
-  return BANDPASS_SECTIONS.map((section) => {
+  return sos.map((section) => {
     const b = section.slice(0, 3)
     const a = section.slice(3)
     const steady = sum(b) / sum(a)
@@ -63,17 +112,19 @@ function steadyState(): number[][] {
   })
 }
 
-function filtered(input: Float64Array, start: readonly number[][], level: number): Float64Array {
-  const state = start.map(([first, second]) => [first * level, second * level])
+function filtered(sos: Sections, input: Float64Array, start: readonly number[][], level: number): Float64Array {
+  const sections = sos.length
+  const coefficients = Float64Array.from(sos.flatMap((section) => [...section]))
+  const delays = Float64Array.from(start.flatMap(([firstDelay, secondDelay]) => [firstDelay * level, secondDelay * level]))
   const output = new Float64Array(input.length)
   for (let index = 0; index < input.length; index += 1) {
     let current = input[index]
-    for (let section = 0; section < BANDPASS_SECTIONS.length; section += 1) {
-      const [b0, b1, b2, , a1, a2] = BANDPASS_SECTIONS[section]
-      const delays = state[section]
-      const next = b0 * current + delays[0]
-      delays[0] = b1 * current - a1 * next + delays[1]
-      delays[1] = b2 * current - a2 * next
+    for (let section = 0; section < sections; section += 1) {
+      const at = 6 * section
+      const delay = 2 * section
+      const next = coefficients[at] * current + delays[delay]
+      delays[delay] = coefficients[at + 1] * current - coefficients[at + 4] * next + delays[delay + 1]
+      delays[delay + 1] = coefficients[at + 2] * current - coefficients[at + 5] * next
       current = next
     }
     output[index] = current
@@ -83,38 +134,18 @@ function filtered(input: Float64Array, start: readonly number[][], level: number
 
 function sectionsResponse(freqHz: number, fsHz: number): Complex {
   const omega = (2 * Math.PI * freqHz) / fsHz
-  const delay: Complex = { re: Math.cos(omega), im: -Math.sin(omega) }
+  const delay: Complex = [Math.cos(omega), -Math.sin(omega)]
   return BANDPASS_SECTIONS.reduce<Complex>(
-    (response, section) =>
-      times(response, divided(polynomial(delay, section.slice(0, 3)), polynomial(delay, section.slice(3)))),
-    { re: 1, im: 0 },
+    (response, section) => times(response, over(polynomial(delay, section.slice(0, 3)), polynomial(delay, section.slice(3)))),
+    [1, 0],
   )
 }
 
 function polynomial(z: Complex, coefficients: readonly number[]): Complex {
-  let value: Complex = { re: coefficients[2], im: 0 }
+  let value: Complex = [coefficients[2], 0]
   for (const coefficient of [coefficients[1], coefficients[0]]) {
-    const product = times(value, z)
-    value = { re: coefficient + product.re, im: product.im }
+    const [productRe, productIm] = times(value, z)
+    value = [coefficient + productRe, productIm]
   }
   return value
-}
-
-function times(left: Complex, right: Complex): Complex {
-  return { re: left.re * right.re - left.im * right.im, im: left.re * right.im + left.im * right.re }
-}
-
-function divided(top: Complex, bottom: Complex): Complex {
-  if (Math.abs(bottom.re) >= Math.abs(bottom.im)) {
-    const ratio = bottom.im / bottom.re
-    const scale = 1 / (bottom.re + bottom.im * ratio)
-    return { re: (top.re + top.im * ratio) * scale, im: (top.im - top.re * ratio) * scale }
-  }
-  const ratio = bottom.re / bottom.im
-  const scale = 1 / (bottom.im + bottom.re * ratio)
-  return { re: (top.re * ratio + top.im) * scale, im: (top.im * ratio - top.re) * scale }
-}
-
-function complexParts(value: Complex): [number, number] {
-  return [value.re, value.im]
 }

@@ -1,6 +1,19 @@
-import { allFinite, checkRegionPulses, checkSampleRate, checkStoredFilterRate } from "@/features/pulse/lib/checks"
-import { isPowerOfTwo, realSpectrum } from "@/features/pulse/lib/fft"
-import { BANDPASS_FS_HZ, PASS_HIGH_HZ, PASS_LOW_HZ, zeroPhaseCrossGain } from "@/features/pulse/lib/filters"
+import {
+  allFinite,
+  checkMinSamples,
+  checkRegionPulses,
+  checkSampleRate,
+  checkSomeRegions,
+  checkStoredFilterRate,
+} from "@/features/pulse/lib/checks"
+import { hilbertPair, isPowerOfTwo, realSpectrum, type Spectrum } from "@/features/pulse/lib/fft"
+import {
+  BANDPASS_FS_HZ,
+  bandpassBetween,
+  PASS_HIGH_HZ,
+  PASS_LOW_HZ,
+  zeroPhaseCrossGain,
+} from "@/features/pulse/lib/filters"
 import { PulseError } from "@/features/pulse/lib/pulse-errors"
 import {
   FFT_GRID_BPM,
@@ -9,7 +22,7 @@ import {
   SEARCH_HIGH_HZ,
   SEARCH_LOW_HZ,
 } from "@/features/pulse/lib/spectrum"
-import { mean, spread } from "@/features/pulse/lib/stats"
+import { complexSum, mean, roundHalfEven, standardDeviation } from "@/features/pulse/lib/stats"
 import type { PulseReading } from "@/features/pulse/types"
 
 const MIN_PROMINENCE_DB = 3
@@ -78,7 +91,7 @@ export function isReliable(
 }
 
 export function unitVariance(pulses: Pulses): number[][] | null {
-  const spreads = pulses.map((row) => spread(row))
+  const spreads = pulses.map((row) => standardDeviation(row))
   if (!spreads.every((value) => value > 0)) {
     return null
   }
@@ -131,7 +144,9 @@ function hann(count: number): Float64Array {
   return Float64Array.from({ length: count }, (_, index) => 0.5 + 0.5 * Math.cos((Math.PI * (1 - count + 2 * index)) / (count - 1)))
 }
 
-export function crossSpectrum(pulses: Pulses, fsHz: number): CrossSpectrum {
+export type RegionSpectra = { freqsHz: Float64Array; spectra: Spectrum[] }
+
+export function regionSpectra(pulses: Pulses, fsHz: number): RegionSpectra {
   const count = pulses[0].length
   const size = fftSize(count, fsHz)
   const window = hann(count)
@@ -145,6 +160,12 @@ export function crossSpectrum(pulses: Pulses, fsHz: number): CrossSpectrum {
   const bins = size / 2 + 1
   const step = 1 / (size * (1 / fsHz))
   const freqsHz = Float64Array.from({ length: bins }, (_, index) => index * step)
+  return { freqsHz, spectra }
+}
+
+export function crossSpectrum(pulses: Pulses, fsHz: number): CrossSpectrum {
+  const { freqsHz, spectra } = regionSpectra(pulses, fsHz)
+  const bins = freqsHz.length
   const cross = new Float64Array(bins)
   for (let first = 0; first < spectra.length; first += 1) {
     for (let second = first + 1; second < spectra.length; second += 1) {
@@ -229,7 +250,7 @@ function subharmonicRatio(
   return Math.max(...corrected) / peak
 }
 
-function parabolicPeakHz(freqsHz: Float64Array, values: Float64Array, index: number): number {
+export function parabolicPeakHz(freqsHz: Float64Array, values: Float64Array, index: number): number {
   if (index === 0 || index === values.length - 1) {
     return freqsHz[index]
   }
@@ -277,4 +298,54 @@ export function gatedReading(pulses: Pulses, fsHz: number): PulseReading {
     return { state: "ok", bpm: full.bpm, qualityDb: full.prominenceDb }
   }
   return { state: "low_quality", bpm: null, qualityDb: full.prominenceDb }
+}
+
+export const PHASE_LOCK_HALF_WIDTH_HZ = 0.12
+const PHASE_LOCK_ORDER = 2
+const PHASE_LOCK_EDGE_S = 2
+const PHASE_LOCK_NYQUIST_SHARE = 0.95
+
+export type PhaseLockWidths = { harmonicHalfWidthHz?: number; halfRateHalfWidthHz?: number }
+
+function banded(samples: Pulses, fsHz: number, centreHz: number, halfWidthHz: number): number[][] {
+  const highHz = Math.min(centreHz + halfWidthHz, (PHASE_LOCK_NYQUIST_SHARE * fsHz) / 2)
+  return samples.map((row) => bandpassBetween(row, fsHz, centreHz - halfWidthHz, highHz, PHASE_LOCK_ORDER))
+}
+
+function phasesOf(values: readonly number[], transform: Float64Array): Float64Array {
+  return transform.map((imaginary, index) => Math.atan2(imaginary, values[index]))
+}
+
+export function phaseLock(pulses: Pulses, fsHz: number, rateHz: number, widths: PhaseLockWidths = {}): number {
+  const { harmonicHalfWidthHz = PHASE_LOCK_HALF_WIDTH_HZ, halfRateHalfWidthHz = PHASE_LOCK_HALF_WIDTH_HZ } = widths
+  checkSampleRate(fsHz)
+  checkRegionPulses(pulses)
+  checkSomeRegions(pulses)
+  const edge = roundHalfEven(PHASE_LOCK_EDGE_S * fsHz)
+  const count = pulses[0].length
+  checkMinSamples(count, 2 * edge + 1, "The rate/2 phase lock")
+  const halfBand = banded(pulses, fsHz, rateHz / 2, halfRateHalfWidthHz)
+  const fullBand = banded(pulses, fsHz, rateHz, harmonicHalfWidthHz)
+  const kept = count - 2 * edge
+  const cosines = new Float64Array(kept)
+  const sines = new Float64Array(kept)
+  const regionRe = new Float64Array(fullBand.length)
+  const regionIm = new Float64Array(fullBand.length)
+  fullBand.forEach((fullRow, region) => {
+    const halfRow = halfBand[region]
+    const [fullTransform, halfTransform] = hilbertPair(fullRow, halfRow)
+    const full = phasesOf(fullRow, fullTransform)
+    const half = phasesOf(halfRow, halfTransform)
+    for (let index = 0; index < kept; index += 1) {
+      const shift = full[edge + index] - 2 * half[edge + index]
+      cosines[index] = Math.cos(shift)
+      sines[index] = Math.sin(shift)
+    }
+    const [sumRe, sumIm] = complexSum(cosines, sines)
+    regionRe[region] = sumRe * (1 / kept)
+    regionIm[region] = sumIm * (1 / kept)
+  })
+  const [totalRe, totalIm] = complexSum(regionRe, regionIm)
+  const scale = 1 / fullBand.length
+  return Math.hypot(totalRe * scale, totalIm * scale)
 }

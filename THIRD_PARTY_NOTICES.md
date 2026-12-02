@@ -14,6 +14,10 @@ pulse-frame's own code is under the MIT licence (see `LICENSE`). It leans on oth
 - **JetBrains Mono**, by The JetBrains Mono Project Authors, the font the page ships. SIL Open Font License 1.1, full text below.
 - **MediaPipe Tasks Vision** (`@mediapipe/tasks-vision` 1.2.3), by Google, finds the face in the page; its engine files ship with the page. Apache-2.0, full text below.
 - **Face Landmarker model**, by Google, the same model file as the backend's, shipped with the page for the face finder. Apache-2.0, per its model card, full text below.
+- **NumPy's random number code**, by Kevin Sheppard, translated by hand into the page's pulse maths: the seed sequence and the PCG64 wrapper that the minute heart rate range uses. Dual licensed NCSA or BSD-3-Clause; taken here under BSD-3-Clause, full text below.
+- **NumPy**, by the NumPy Developers, whose pairwise sum, quicksort argsort, linear interpolation and percentile, and the bounded integer draw of its random distributions code, the page's pulse maths translates by hand so its numbers match the backend's. BSD-3-Clause, full text below.
+- **PCG64** and **randutils**, by Melissa O'Neill: the PCG random number generator that NumPy's PCG64 is built on, and the seed mixing NumPy's seed sequence takes from randutils, translated by hand into the same file. MIT, full text below.
+- **SciPy**, by the SciPy Developers, whose filter design, zero phase filter, peak finding, median filter and Hilbert transform the page's pulse maths translates by hand. BSD-3-Clause, full text below.
 
 ## Everything else
 
@@ -323,4 +327,137 @@ Covers MediaPipe Tasks Vision (`@mediapipe/tasks-vision` 1.2.3) and the Face Lan
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+```
+
+## NumPy licence
+
+Covers the hand translations of NumPy's own code in the page's pulse maths: the pairwise sum, the quicksort argsort, the linear interpolation and the linear percentile (NumPy 2.5.4). Copied word for word from NumPy's licence file (its own licence only, not the notices of the libraries NumPy's wheel bundles).
+
+```text
+Copyright (c) 2005-2025, NumPy Developers.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+    * Redistributions of source code must retain the above copyright
+       notice, this list of conditions and the following disclaimer.
+
+    * Redistributions in binary form must reproduce the above
+       copyright notice, this list of conditions and the following
+       disclaimer in the documentation and/or other materials provided
+       with the distribution.
+
+    * Neither the name of the NumPy Developers nor the names of any
+       contributors may be used to endorse or promote products derived
+       from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+## NumPy random licence
+
+Covers the hand translation of NumPy's seed sequence and PCG64 wrapper (NumPy 2.5.4). The bounded integer draw (Lemire's method) comes from NumPy's random distributions code, whose licence file is the NumPy Developers' 3-Clause BSD License (Copyright (c) 2005-2017, NumPy Developers), the same terms as the NumPy licence above. NumPy's random code is dual licensed under the University of Illinois/NCSA Open Source License and the 3-Clause BSD License; this project takes it under the 3-Clause BSD License, copied word for word from NumPy's random licence file.
+
+```text
+Copyright (c) 2019 Kevin Sheppard. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
+THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+## PCG64 licence
+
+Covers the hand translation of the PCG64 generator (the 128 bit step and its output function), and the seed sequence's `hashmix` and `mix`, which NumPy takes from Melissa O'Neill's randutils `seed_seq_fe` (MIT, by the same author). Copied word for word from the PCG64 licence file in NumPy's random code, contact address omitted.
+
+```text
+PCG Random Number Generation for C.
+
+Copyright 2014 Melissa O'Neill
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+## SciPy licence
+
+Covers the hand translations of SciPy's code in the page's pulse maths: the Butterworth design and its section pairing, the zero phase filter, the peak finding, the median filter and the Hilbert transform (SciPy 1.18.1). Copied word for word from SciPy's licence file (its own licence only, not the notices of the libraries SciPy's wheel bundles).
+
+```text
+Copyright (c) 2001-2002 Enthought, Inc. 2003, SciPy Developers.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above
+   copyright notice, this list of conditions and the following
+   disclaimer in the documentation and/or other materials provided
+   with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived
+   from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```

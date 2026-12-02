@@ -25,6 +25,36 @@ export function checkSampleRate(fsHz: number): void {
   }
 }
 
+export function checkRate(rateHz: number, highestHz: number): void {
+  if (!Number.isFinite(rateHz) || !(rateHz > 0 && rateHz <= highestHz)) {
+    throw new PulseError(
+      "BAD_RATE",
+      `The pulse rate must be a positive finite number up to ${highestHz} Hz, got ${rateHz}, so it cannot set the beat spacing and the guide band.`,
+      "Pass the spectral pulse rate in hertz, for example 1.2 for 72 BPM.",
+    )
+  }
+}
+
+export function checkBand(fsHz: number, lowHz: number, highHz: number): void {
+  if (!(lowHz > 0 && lowHz < highHz && highHz < fsHz / 2)) {
+    throw new PulseError(
+      "BAD_BAND",
+      `The band ${lowHz} to ${highHz} Hz must be finite with low below high and inside 0 to half the sample rate (${fsHz / 2} Hz).`,
+      "Pass finite band edges above 0, low below high and high below half the sample rate.",
+    )
+  }
+}
+
+export function checkCutoff(fsHz: number, cutoffHz: number): void {
+  if (!(cutoffHz > 0 && cutoffHz < fsHz / 2)) {
+    throw new PulseError(
+      "BAD_BAND",
+      `The cutoff ${cutoffHz} Hz must be finite and inside 0 to half the sample rate (${fsHz / 2} Hz).`,
+      "Pass a finite cutoff above 0 and below half the sample rate.",
+    )
+  }
+}
+
 export function checkStoredFilterRate(fsHz: number, storedHz: number): void {
   if (fsHz !== storedHz) {
     throw new PulseError(
@@ -184,5 +214,62 @@ export function checkRegionPulses(pulses: readonly (readonly number[])[]): void 
   }
   if (!pulses.every((row) => allFinite(row))) {
     throw new PulseError("BAD_VALUES", "Some region pulse values are not finite numbers.", "Pass finite pulse values.")
+  }
+}
+
+export function checkSomeRegions(pulses: readonly (readonly number[])[]): void {
+  if (pulses.length === 0) {
+    throw new PulseError(
+      "BAD_VALUES",
+      "No region pulses were given, so there is nothing to measure.",
+      "Pass at least one row of pulse values per face region.",
+    )
+  }
+}
+
+export function checkSampleFlags(sampleTimesMs: readonly number[], flags: readonly boolean[], name: string): void {
+  if (!Array.isArray(flags) || flags.length !== sampleTimesMs.length) {
+    throw new PulseError(
+      "BAD_VALUES",
+      `Got ${Array.isArray(flags) ? flags.length : 0} ${name} flags for ${sampleTimesMs.length} sample times.`,
+      `Pass exactly one ${name} flag per sample time.`,
+    )
+  }
+}
+
+export function checkRegionWeights(weights: readonly number[], regions: number): void {
+  if (!isNumberList(weights) || weights.length !== regions) {
+    throw new PulseError(
+      "BAD_VALUES",
+      `Region weights must hold one number for each of the ${regions} regions.`,
+      "Pass one weight per face region.",
+    )
+  }
+  if (!allFinite(weights) || weights.some((weight) => weight < 0)) {
+    throw new PulseError(
+      "BAD_VALUES",
+      "Some region weights are negative or not finite numbers.",
+      "Pass finite region weights of zero or more.",
+    )
+  }
+  if (!weights.some((weight) => weight > 0)) {
+    throw new PulseError(
+      "BAD_VALUES",
+      "Every region weight is zero, so no region can carry the pulse.",
+      "Give at least one face region a weight above zero.",
+    )
+  }
+}
+
+export function checkRegionSnrs(snrsDb: readonly number[]): void {
+  if (!isNumberList(snrsDb) || snrsDb.length === 0) {
+    throw new PulseError("BAD_VALUES", "Region SNRs must hold one number per face region.", "Pass one SNR in dB per face region.")
+  }
+  if (snrsDb.some((snrDb) => Number.isNaN(snrDb))) {
+    throw new PulseError(
+      "BAD_VALUES",
+      "Some region SNRs are not numbers.",
+      "Pass an SNR in dB, or plus or minus infinity, for each face region.",
+    )
   }
 }

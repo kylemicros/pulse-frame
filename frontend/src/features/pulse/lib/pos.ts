@@ -1,7 +1,9 @@
 import { checkPositiveSeconds, checkSampleRate, checkValueRows, RGB_CHANNELS } from "@/features/pulse/lib/checks"
-import { mean, spread } from "@/features/pulse/lib/stats"
+import { mean, standardDeviation } from "@/features/pulse/lib/stats"
 
 export const POS_WINDOW_S = 1.6
+
+type Channels = { red: Float64Array; green: Float64Array; blue: Float64Array }
 
 type Buffers = { s1: Float64Array; s2: Float64Array; combined: Float64Array }
 
@@ -10,7 +12,12 @@ export function posPulse(rgb: readonly (readonly number[])[], fsHz: number, wind
   checkValueRows(rgb, RGB_CHANNELS)
   checkPositiveSeconds("The POS window", windowS)
   const count = rgb.length
-  const pulse = Array.from({ length: count }, () => 0)
+  const channels: Channels = {
+    red: Float64Array.from(rgb, (row) => row[0]),
+    green: Float64Array.from(rgb, (row) => row[1]),
+    blue: Float64Array.from(rgb, (row) => row[2]),
+  }
+  const pulse = new Float64Array(count)
   const length = Math.min(count, Math.max(2, Math.ceil(windowS * fsHz)))
   const buffers: Buffers = {
     s1: new Float64Array(length),
@@ -18,37 +25,37 @@ export function posPulse(rgb: readonly (readonly number[])[], fsHz: number, wind
     combined: new Float64Array(length),
   }
   for (let start = 0; start + length <= count; start += 1) {
-    const { combined } = windowPulse(rgb, start, buffers)
+    const { combined } = windowPulse(channels, start, buffers)
     for (let offset = 0; offset < length; offset += 1) {
       pulse[start + offset] += combined[offset]
     }
   }
-  return pulse
+  return Array.from(pulse)
 }
 
-function channelMean(rgb: readonly (readonly number[])[], start: number, length: number, channel: number): number {
-  let sum = 0
+function channelMean(channel: Float64Array, start: number, length: number): number {
+  let total = 0
   for (let offset = 0; offset < length; offset += 1) {
-    sum += rgb[start + offset][channel]
+    total += channel[start + offset]
   }
-  return sum / length
+  return total / length
 }
 
-function windowPulse(rgb: readonly (readonly number[])[], start: number, buffers: Buffers): Buffers {
+function windowPulse(channels: Channels, start: number, buffers: Buffers): Buffers {
   const { s1, s2, combined } = buffers
+  const { red: reds, green: greens, blue: blues } = channels
   const length = s1.length
-  const redMean = channelMean(rgb, start, length, 0)
-  const greenMean = channelMean(rgb, start, length, 1)
-  const blueMean = channelMean(rgb, start, length, 2)
+  const redMean = channelMean(reds, start, length)
+  const greenMean = channelMean(greens, start, length)
+  const blueMean = channelMean(blues, start, length)
   for (let offset = 0; offset < length; offset += 1) {
-    const row = rgb[start + offset]
-    const red = safeDivide(row[0], redMean)
-    const green = safeDivide(row[1], greenMean)
-    const blue = safeDivide(row[2], blueMean)
+    const red = safeDivide(reds[start + offset], redMean)
+    const green = safeDivide(greens[start + offset], greenMean)
+    const blue = safeDivide(blues[start + offset], blueMean)
     s1[offset] = green - blue
     s2[offset] = -2 * red + green + blue
   }
-  const alpha = safeDivide(spread(s1), spread(s2))
+  const alpha = safeDivide(standardDeviation(s1), standardDeviation(s2))
   for (let offset = 0; offset < length; offset += 1) {
     combined[offset] = s1[offset] + alpha * s2[offset]
   }

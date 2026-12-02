@@ -1,6 +1,13 @@
 import type { AppError } from "@/lib/errors"
 
-export type PulseErrorCode = "NOT_ENOUGH_SAMPLES" | "BAD_TIMESTAMPS" | "BAD_VALUES" | "BAD_SAMPLE_RATE" | "BAD_WINDOW"
+export type PulseErrorCode =
+  | "NOT_ENOUGH_SAMPLES"
+  | "BAD_TIMESTAMPS"
+  | "BAD_VALUES"
+  | "BAD_SAMPLE_RATE"
+  | "BAD_BAND"
+  | "BAD_WINDOW"
+  | "BAD_RATE"
 
 export type PulseFailureCode = PulseErrorCode | "PULSE_MATHS_FAILED"
 
