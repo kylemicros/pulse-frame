@@ -16,7 +16,7 @@ from pulse_frame.vision.regions import (
     skin_mean,
 )
 
-REGION_FILL_SPEC = (
+FILL_GOLDENS_FILE = (
     Path(__file__).resolve().parents[3]
     / "frontend"
     / "tests"
@@ -32,13 +32,13 @@ REGIONS = {"forehead": FOREHEAD, "left_cheek": LEFT_CHEEK, "right_cheek": RIGHT_
 NUMBER = r"-?\d+(?:\.\d+)?"
 
 
-def spec_block(source: str, opening: str) -> str:
+def goldens_block(source: str, opening: str) -> str:
     start = source.index(opening) + len(opening)
     return source[start : source.index("};", start)]
 
 
 def fixed_landmarks(source: str) -> dict[int, tuple[float, float]]:
-    block = spec_block(
+    block = goldens_block(
         source, "const FIXED_LANDMARKS: Record<number, [number, number]> = {"
     )
     pattern = rf"(\d+):\s*\[\s*({NUMBER})\s*,\s*({NUMBER})\s*\]"
@@ -48,7 +48,7 @@ def fixed_landmarks(source: str) -> dict[int, tuple[float, float]]:
 
 
 def backend_fill(source: str) -> dict[str, tuple[int, tuple[float, float, float]]]:
-    block = spec_block(
+    block = goldens_block(
         source, "export const BACKEND_FILL: Record<PatchName, FilledRegion> = {"
     )
     pattern = (
@@ -79,21 +79,21 @@ def fixed_face(marks: dict[int, tuple[float, float]]) -> FaceLandmarks:
 
 
 @pytest.fixture(scope="module")
-def spec_source() -> str:
-    return REGION_FILL_SPEC.read_text(encoding="utf-8")
+def goldens_source() -> str:
+    return FILL_GOLDENS_FILE.read_text(encoding="utf-8")
 
 
-def test_spec_lists_every_fixed_landmark_and_region(spec_source: str) -> None:
-    assert len(fixed_landmarks(spec_source)) == FIXED_LANDMARK_COUNT
-    assert set(backend_fill(spec_source)) == set(REGIONS)
+def test_fill_goldens_list_every_fixed_landmark_and_region(goldens_source: str) -> None:
+    assert len(fixed_landmarks(goldens_source)) == FIXED_LANDMARK_COUNT
+    assert set(backend_fill(goldens_source)) == set(REGIONS)
 
 
 @pytest.mark.parametrize("name", list(REGIONS))
-def test_region_fill_matches_the_browser_spec_golden(
-    spec_source: str, name: str
+def test_region_fill_matches_the_shared_fill_goldens(
+    goldens_source: str, name: str
 ) -> None:
-    face = fixed_face(fixed_landmarks(spec_source))
-    expected_count, expected_mean = backend_fill(spec_source)[name]
+    face = fixed_face(fixed_landmarks(goldens_source))
+    expected_count, expected_mean = backend_fill(goldens_source)[name]
     hull = region_hull(face, REGIONS[name])
     assert hull is not None
     mask = region_mask(FILL_HEIGHT_PX, FILL_WIDTH_PX, [hull])
