@@ -11,6 +11,8 @@ export type SkinRegions = Record<PatchName, SkinRegion | null>
 
 export type SkinRegionsDetail = {
   regions: SkinRegions
+  captureMs: number
+  moving: boolean
 }
 
 export type Landmark = {
