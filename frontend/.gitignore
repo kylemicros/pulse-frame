@@ -26,3 +26,5 @@ dist-ssr
 /blob-report/
 /playwright/.cache/
 /playwright/.auth/
+
+!/src/features/face-finder/assets/face_landmarker.task
