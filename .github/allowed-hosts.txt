@@ -29,5 +29,4 @@ vite.dev
 vitest.dev
 web.dev
 www.anthropic.com
-www.apache.org
 www.w3.org
