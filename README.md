@@ -1,24 +1,27 @@
 # pulse-frame
 
-A webcam heart-rate monitor. Your browser sends face frames to a small backend on your own machine, and the page shows your pulse in beats per minute, a live pulse trace and how good the signal is. It works by remote photoplethysmography (rPPG): each heartbeat changes the colour of your skin a tiny bit, and the backend reads that change from your forehead and cheeks.
+A webcam heart-rate monitor. Your browser sends face frames to a small backend on your own machine, and the page shows your pulse in beats per minute, a live pulse trace, how good the signal is and, after a counted minute, your heart rate variability. It works by remote photoplethysmography (rPPG): each heartbeat changes the colour of your skin a tiny bit, and the backend reads that change from your forehead and cheeks.
 
 Nothing leaves your machine on macOS. The backend listens on 127.0.0.1 only, frames live in memory while they are read, and the web app saves nothing. The optional local store keeps session numbers (never frames or images) in a Postgres on your Mac only. On macOS the server also wraps itself in a network sandbox, so nothing it loads can phone home. Linux has no such sandbox yet; see Known limitations.
 
 ## Run it
 
-You need [uv](https://docs.astral.sh/uv/) for the backend and Node 24 with pnpm 10 for the page.
+There is no hosted version, on purpose: pulse-frame runs on your own computer, so your face and your readings never leave it. Clone it and run it yourself.
+
+You need git, [uv](https://docs.astral.sh/uv/) for the backend and Node 24 with pnpm 10 for the page.
 
 ```
-cd backend
+git clone https://github.com/kylemicros/pulse-frame.git
+cd pulse-frame/backend
 uv sync --locked
 uv run python -m pulse_frame.vision.model   # once: downloads the face model
 uv run python -m pulse_frame.stream         # ws://127.0.0.1:8000/ws/stream
 ```
 
-In a second terminal:
+In a second terminal, from the folder you cloned into:
 
 ```
-cd frontend
+cd pulse-frame/frontend
 pnpm install --frozen-lockfile
 pnpm build && pnpm preview                  # http://127.0.0.1:4173
 ```
