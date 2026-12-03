@@ -2,12 +2,22 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { cspViolations, recordCspViolations, startBuiltPreview, type BuiltPreview } from '../support/built-preview';
-import { BUILT_POLICY, nonceSources, parsePolicy, sortedPolicy, withoutNonces } from '../support/csp-policy';
+import { parsePolicy, sortedPolicy } from '../support/csp-policy';
 import { guidedPage } from '../support/guided-page';
 import { MockBackend } from '../support/mock-backend';
 import { collectPageErrors, longestPathCommands, videoIsPlaying } from '../support/page-helpers';
 
-const INLINE_SCRIPT = /<script\b(?![^>]*\bsrc=)([^>]*)>/gi;
+const EXPECTED_POLICY: Record<string, string[]> = {
+  'default-src': ["'self'"],
+  'connect-src': ['ws://127.0.0.1:8000'],
+  'img-src': ["'self'", 'blob:', 'data:'],
+  'media-src': ["'self'", 'blob:'],
+  'style-src': ["'self'"],
+  'script-src': ["'self'"],
+  'object-src': ["'none'"],
+  'base-uri': ["'none'"],
+  'form-action': ["'none'"],
+};
 
 const HTML_ENTITIES: Record<string, string> = {
   '&#39;': "'",
@@ -48,7 +58,7 @@ test.describe('content security policy', () => {
     const policies = metaPolicies(readFileSync(join(outDir, 'index.html'), 'utf8'));
 
     expect(policies).toHaveLength(1);
-    expect(parsePolicy(policies[0])).toEqual(sortedPolicy(BUILT_POLICY));
+    expect(parsePolicy(policies[0])).toEqual(sortedPolicy(EXPECTED_POLICY));
   });
 
   test('serves the built page with no content security policy violation during a guided run with the skin outline', async ({ page }) => {
@@ -70,25 +80,5 @@ test.describe('content security policy', () => {
 
     expect(await cspViolations(page)).toEqual([]);
     expect(errors).toEqual([]);
-  });
-});
-
-test.describe('dev server content security policy', () => {
-  test('serves the dev page with the built policy as a header plus one nonce for its inline scripts and styles', async ({ request }) => {
-    const response = await request.get('/');
-    const header = response.headers()['content-security-policy'] ?? '';
-    expect(header).not.toBe('');
-    const policy = parsePolicy(header);
-
-    const nonces = nonceSources(policy);
-    expect(Object.keys(nonces).toSorted()).toEqual(['script-src', 'style-src']);
-    expect(nonces['script-src']).toHaveLength(1);
-    expect(nonces['style-src']).toEqual(nonces['script-src']);
-    expect(withoutNonces(policy)).toEqual(sortedPolicy(BUILT_POLICY));
-
-    const html = await response.text();
-    const inline = Array.from(html.matchAll(INLINE_SCRIPT), (match) => match[1]);
-    expect(inline.length).toBeGreaterThan(0);
-    expect(inline.filter((attributes) => !attributes.includes(`nonce="${nonces['script-src'][0]}"`))).toEqual([]);
   });
 });

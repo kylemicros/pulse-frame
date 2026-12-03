@@ -1,24 +1,18 @@
-import { randomBytes } from 'node:crypto'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
 
-const NONCE_BYTES = 16
-
-function policy(nonce: string | null): string {
-  const allowNonce = nonce === null ? '' : ` 'nonce-${nonce}'`
-  return [
-    "default-src 'self'",
-    "connect-src 'self' ws://127.0.0.1:8000",
-    "img-src 'self' blob: data:",
-    "media-src 'self' blob:",
-    `style-src 'self'${allowNonce}`,
-    `script-src 'self' 'wasm-unsafe-eval'${allowNonce}`,
-    "object-src 'none'",
-    "base-uri 'none'",
-    "form-action 'none'",
-  ].join('; ')
-}
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  'connect-src ws://127.0.0.1:8000',
+  "img-src 'self' blob: data:",
+  "media-src 'self' blob:",
+  "style-src 'self'",
+  "script-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+].join('; ')
 
 function contentSecurityPolicy(): Plugin {
   return {
@@ -27,40 +21,33 @@ function contentSecurityPolicy(): Plugin {
     transformIndexHtml: () => [
       {
         tag: 'meta',
-        attrs: { 'http-equiv': 'Content-Security-Policy', content: policy(null) },
+        attrs: { 'http-equiv': 'Content-Security-Policy', content: CONTENT_SECURITY_POLICY },
         injectTo: 'head-prepend',
       },
     ],
   }
 }
 
-export default defineConfig(({ command, isPreview }) => {
-  const devNonce = command === 'serve' && isPreview !== true ? randomBytes(NONCE_BYTES).toString('base64') : null
-  return {
-    plugins: [
-      react(),
-      tailwindcss(),
-      contentSecurityPolicy(),
-    ],
-    html: {
-      cspNonce: devNonce ?? undefined,
-    },
-    build: {
-      assetsInlineLimit: 0,
-    },
-    resolve: {
-      tsconfigPaths: true,
-    },
-    server: {
-      headers: devNonce === null ? {} : { 'Content-Security-Policy': policy(devNonce) },
-      host: '127.0.0.1',
-      port: 5173,
-      strictPort: true,
-    },
-    preview: {
-      host: '127.0.0.1',
-      port: 4173,
-      strictPort: true,
-    },
-  }
+export default defineConfig({
+  plugins: [
+    react(),
+    tailwindcss(),
+    contentSecurityPolicy(),
+  ],
+  build: {
+    assetsInlineLimit: 0,
+  },
+  resolve: {
+    tsconfigPaths: true,
+  },
+  server: {
+    host: '127.0.0.1',
+    port: 5173,
+    strictPort: true,
+  },
+  preview: {
+    host: '127.0.0.1',
+    port: 4173,
+    strictPort: true,
+  },
 })
