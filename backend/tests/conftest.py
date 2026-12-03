@@ -1,7 +1,6 @@
 import os
 from collections.abc import Generator
 from pathlib import Path
-from typing import Any
 
 from pulse_frame.platform.sandbox import apply_loopback_sandbox
 
@@ -123,13 +122,6 @@ def read_only_session(store_url: str) -> Generator[int]:
     database.make_read_only(store_url)
     yield session_id
     database.make_writable(store_url)
-
-
-@pytest.fixture(scope="session")
-def stored_goldens() -> dict[str, Any]:
-    from tests.pulse_goldens import load_goldens
-
-    return load_goldens()
 
 
 @pytest.fixture(scope="module")
