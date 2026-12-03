@@ -136,9 +136,7 @@ HRV_FAULTS: dict[str, tuple[Callable[[], object], str]] = {
         "BAD_RATE",
     ),
     "timing_pulse_nan_region": (
-        lambda: timing_pulse(
-            np.array([[1.0, math.nan]]), np.array([1.0]), 1.2, FS_HZ
-        ),
+        lambda: timing_pulse(np.array([[1.0, math.nan]]), np.array([1.0]), 1.2, FS_HZ),
         "BAD_VALUES",
     ),
     "timing_pulse_rate_over_the_highest": (
