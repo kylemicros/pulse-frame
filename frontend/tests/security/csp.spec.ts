@@ -2,22 +2,19 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { cspViolations, recordCspViolations, startBuiltPreview, type BuiltPreview } from '../support/built-preview';
-import { parsePolicy, sortedPolicy } from '../support/csp-policy';
+import {
+  BUILT_POLICY,
+  DEV_POLICY_WITHOUT_NONCE,
+  nonceSources,
+  parsePolicy,
+  sortedPolicy,
+  withoutNonces,
+} from '../support/csp-policy';
 import { guidedPage } from '../support/guided-page';
 import { MockBackend } from '../support/mock-backend';
 import { collectPageErrors, longestPathCommands, videoIsPlaying } from '../support/page-helpers';
 
-const EXPECTED_POLICY: Record<string, string[]> = {
-  'default-src': ["'self'"],
-  'connect-src': ['ws://127.0.0.1:8000'],
-  'img-src': ["'self'", 'blob:', 'data:'],
-  'media-src': ["'self'", 'blob:'],
-  'style-src': ["'self'"],
-  'script-src': ["'self'"],
-  'object-src': ["'none'"],
-  'base-uri': ["'none'"],
-  'form-action': ["'none'"],
-};
+const INLINE_SCRIPT = /<script\b(?![^>]*\bsrc=)([^>]*)>/gi;
 
 const HTML_ENTITIES: Record<string, string> = {
   '&#39;': "'",
@@ -58,7 +55,7 @@ test.describe('content security policy', () => {
     const policies = metaPolicies(readFileSync(join(outDir, 'index.html'), 'utf8'));
 
     expect(policies).toHaveLength(1);
-    expect(parsePolicy(policies[0])).toEqual(sortedPolicy(EXPECTED_POLICY));
+    expect(parsePolicy(policies[0])).toEqual(sortedPolicy(BUILT_POLICY));
   });
 
   test('serves the built page with no content security policy violation during a guided run with the skin outline', async ({ page }) => {
@@ -77,6 +74,45 @@ test.describe('content security policy', () => {
     backend.pushReading({ bpm: 71.2, quality_db: 6.1, state: 'ok' });
     await expect(guided.liveReadings.getByText(/^(71\.2|71)$/)).toBeVisible();
     await expect.poll(() => longestPathCommands(guided.pulseTrace)).toBeGreaterThan(10);
+
+    expect(await cspViolations(page)).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe('dev server content security policy', () => {
+  test('serves the dev page with the built policy as a header plus the reload socket and one nonce for its inline scripts and styles', async ({ request }) => {
+    const response = await request.get('/');
+    const header = response.headers()['content-security-policy'] ?? '';
+    expect(header).not.toBe('');
+    const policy = parsePolicy(header);
+
+    const nonces = nonceSources(policy);
+    expect(Object.keys(nonces).toSorted()).toEqual(['script-src', 'style-src']);
+    expect(nonces['script-src']).toHaveLength(1);
+    expect(nonces['style-src']).toEqual(nonces['script-src']);
+    expect(withoutNonces(policy)).toEqual(sortedPolicy(DEV_POLICY_WITHOUT_NONCE));
+
+    const html = await response.text();
+    const inline = Array.from(html.matchAll(INLINE_SCRIPT), (match) => match[1]);
+    expect(inline.length).toBeGreaterThan(0);
+    expect(inline.filter((attributes) => !attributes.includes(`nonce="${nonces['script-src'][0]}"`))).toEqual([]);
+  });
+
+  test('loads the dev page and opens the reload socket with no content security policy violation', async ({ page, baseURL }) => {
+    const errors = collectPageErrors(page);
+    await recordCspViolations(page);
+    const pageHost = new URL(baseURL ?? '').host;
+    const reloadMessages: string[] = [];
+    page.on('websocket', (socket) => {
+      if (new URL(socket.url()).host === pageHost) {
+        socket.on('framereceived', (frame) => reloadMessages.push(String(frame.payload)));
+      }
+    });
+
+    await page.goto('/');
+    await expect(guidedPage(page).start).toBeVisible();
+    await expect.poll(() => reloadMessages.some((message) => message.includes('"connected"'))).toBe(true);
 
     expect(await cspViolations(page)).toEqual([]);
     expect(errors).toEqual([]);

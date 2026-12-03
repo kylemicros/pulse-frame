@@ -23,7 +23,7 @@ pnpm install --frozen-lockfile
 pnpm build && pnpm preview                  # http://127.0.0.1:4173
 ```
 
-That is the normal way to run the page: the content security policy lives on the built page only. For development, `pnpm dev` serves http://127.0.0.1:5173 with hot reload and no policy.
+That is the normal way to run the page. For development, `pnpm dev` serves http://127.0.0.1:5173 with hot reload, and sends the same content security policy as the built page, as a header, allowing only its own reload connection on top.
 
 Open the page, press Start, allow the camera and sit still. A guided run takes two and a half minutes: a 60 second warm-up, then 90 counted seconds, and the result is the average heart rate over the last counted minute. The live heart rate settles after about 20 seconds; looking away or moving a lot resets that settling count. Keep the tab in front for the whole run.
 
