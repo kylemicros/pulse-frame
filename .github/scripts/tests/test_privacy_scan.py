@@ -3,7 +3,6 @@ import gzip
 import io
 import itertools
 import os
-import re
 import shutil
 import string
 import subprocess
@@ -25,8 +24,6 @@ ICONS = (
     "frontend/public/icon-maskable-512.png",
 )
 SHOWCASE_PICTURE = "showcase/sample-result.png"
-FACE_MODEL = "frontend/src/features/face-finder/assets/face_landmarker.task"
-BACKEND_MODEL_SOURCE = "backend/src/pulse_frame/vision/model.py"
 
 
 def joined(*parts):
@@ -616,61 +613,6 @@ class Repo:
 
 def found(findings):
     return {(finding.kind, finding.path) for finding in findings}
-
-
-def one_byte_changed(data):
-    middle = len(data) // 2
-    return data[:middle] + bytes([data[middle] ^ 1]) + data[middle + 1 :]
-
-
-def refused_model(path):
-    return {("data file", path), ("binary file", path)}
-
-
-def backend_model_sha256():
-    source = (REPO_ROOT / BACKEND_MODEL_SOURCE).read_text()
-    return re.search(r'^MODEL_SHA256 = "([0-9a-f]{64})"$', source, re.MULTILINE).group(1)
-
-
-class PinnedModelTests(unittest.TestCase):
-    def setUp(self):
-        self.pinned = (REPO_ROOT / FACE_MODEL).read_bytes()
-
-    def test_the_only_pinned_model_is_the_face_model_at_the_backend_fingerprint(self):
-        self.assertEqual(privacy_scan.PINNED_MODELS, {FACE_MODEL: backend_model_sha256()})
-
-    def test_pinned_face_model_passes_as_an_added_file(self):
-        repo = Repo(self)
-        repo.commit({FACE_MODEL: self.pinned}, "feat: add the face model")
-        self.assertEqual(repo.scan(), [])
-
-    def test_face_model_with_one_byte_changed_is_found_when_added_or_edited(self):
-        changed = one_byte_changed(self.pinned)
-        added = Repo(self)
-        added.commit({FACE_MODEL: changed}, "feat: add the face model")
-        self.assertEqual(found(added.scan()), refused_model(FACE_MODEL))
-        edited = Repo(self)
-        with_model = edited.commit({FACE_MODEL: self.pinned}, "feat: add the face model")
-        edited.commit({FACE_MODEL: changed}, "feat: touch the face model")
-        self.assertEqual(found(edited.scan(base=with_model)), refused_model(FACE_MODEL))
-
-    def test_face_model_bytes_at_another_path_are_found(self):
-        for path in (
-            "frontend/public/face_landmarker.task",
-            "frontend/src/features/face-finder/assets/copy/face_landmarker.task",
-            "frontend/src/features/face-finder/assets/Face_landmarker.task",
-            "backend/models/face_landmarker.task",
-        ):
-            with self.subTest(path=path):
-                repo = Repo(self)
-                repo.commit({path: self.pinned}, "feat: move the face model")
-                self.assertEqual(found(repo.scan()), refused_model(path))
-
-    def test_another_task_model_is_found(self):
-        path = "frontend/src/features/face-finder/assets/hand_landmarker.task"
-        repo = Repo(self)
-        repo.commit({path: b"\x00\x01\x02model\n"}, "feat: add a hand model")
-        self.assertEqual(found(repo.scan()), refused_model(path))
 
 
 class PlantedLeakTests(unittest.TestCase):

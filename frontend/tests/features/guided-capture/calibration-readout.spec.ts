@@ -47,7 +47,6 @@ import {
 import { boxOf, pageNow, setTabHidden } from '../../support/page-helpers';
 import { CHECK_SETTLE_MS, EARLIER, FAR_FACE, FAR_SPAN_PX } from '../../support/app-shell';
 import { PAGE_BACKGROUND, pageBackground, settingsPanel } from '../../support/settings';
-import { paceUntilFaceFinderReady, recordSkinRegions } from '../../support/face-camera';
 
 const CALIBRATE = '/?calibrate';
 const SHORT_LOOK_MS = 2000;
@@ -574,10 +573,8 @@ test.describe('calibration readout during the setup check', () => {
 
   test('sends nothing new over the socket or the network and stores nothing with the box on', async ({ page }) => {
     const requests: string[] = [];
-    await recordSkinRegions(page);
     const { backend } = await openCheck(page);
     const guided = guidedPage(page);
-    await paceUntilFaceFinderReady(page, backend);
     page.on('request', (request) => requests.push(`${request.method()} ${request.url()}`));
     page.on('websocket', (socket) => requests.push(`websocket ${socket.url()}`));
 

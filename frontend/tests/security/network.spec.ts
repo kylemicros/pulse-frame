@@ -2,17 +2,15 @@ import { expect, test } from '@playwright/test';
 import { hrv, MockBackend, STREAM_URL } from '../support/mock-backend';
 import { advanceRun, advanceRunUntil, guidedPage, pushAndConfirm, startRun } from '../support/guided-page';
 import { waitForMoreFrames } from '../support/page-helpers';
-import { cspViolations, recordCspViolations } from '../support/built-preview';
-import { guardOutbound, unexpectedViolations } from '../support/outbound';
 
 const PAGE_ORIGIN = 'http://127.0.0.1:5173';
 
 test.describe('data stays on this machine', () => {
   test('sends frames and readings only to the local backend socket', async ({ page }) => {
+    const requests: string[] = [];
     const strayStreams: string[] = [];
     const realSockets: string[] = [];
-    const outbound = await guardOutbound(page, PAGE_ORIGIN, 'stream and dev server');
-    await recordCspViolations(page);
+    page.on('request', (request) => requests.push(request.url()));
     page.on('websocket', (socket) => realSockets.push(socket.url()));
     await page.routeWebSocket(
       (url) => url.href !== STREAM_URL && url.host !== '127.0.0.1:5173',
@@ -36,16 +34,16 @@ test.describe('data stays on this machine', () => {
     expect(backend.connections.every((connection) => connection.closedAt !== null)).toBe(true);
     expect(strayStreams).toEqual([]);
     expect(realSockets.filter((url) => new URL(url).host !== '127.0.0.1:5173')).toEqual([]);
-    expect(outbound.seen).toEqual([]);
-    expect(outbound.stopped).toEqual([]);
-    expect(unexpectedViolations(await cspViolations(page), PAGE_ORIGIN)).toEqual([]);
+    expect(
+      requests.filter((url) => !url.startsWith(`${PAGE_ORIGIN}/`) && !url.startsWith('data:') && !url.startsWith('blob:')),
+    ).toEqual([]);
   });
 
   test('keeps guided run readings in page memory: no storage writes and nothing sent but frames', async ({ page }) => {
+    const requests: string[] = [];
     const sameOriginSends: string[] = [];
-    const outbound = await guardOutbound(page, PAGE_ORIGIN, 'stream and dev server');
-    await recordCspViolations(page);
     page.on('request', (request) => {
+      requests.push(request.url());
       if (request.url().startsWith(`${PAGE_ORIGIN}/`) && request.method() !== 'GET') {
         sameOriginSends.push(`${request.method()} ${request.url()}`);
       }
@@ -103,8 +101,8 @@ test.describe('data stays on this machine', () => {
     expect(stored).toEqual({ local: 0, session: 0, databases: 0, cookies: '' });
     expect(backend.textMessages).toEqual([]);
     expect(sameOriginSends).toEqual([]);
-    expect(outbound.seen).toEqual([]);
-    expect(outbound.stopped).toEqual([]);
-    expect(unexpectedViolations(await cspViolations(page), PAGE_ORIGIN)).toEqual([]);
+    expect(
+      requests.filter((url) => !url.startsWith(`${PAGE_ORIGIN}/`) && !url.startsWith('data:') && !url.startsWith('blob:')),
+    ).toEqual([]);
   });
 });

@@ -18,20 +18,6 @@
   },
   "rules": {
     "no-console": "warn",
-    "no-restricted-imports": [
-      "error",
-      {
-        "patterns": [
-          {
-            "group": [
-              "@mediapipe/tasks-vision",
-              "@mediapipe/tasks-vision/**"
-            ],
-            "message": "The MediaPipe face finder library is used only inside src/features/face-finder. Reach it through @/features/face-finder."
-          }
-        ]
-      }
-    ],
     "react/react-in-jsx-scope": "off",
     "import/no-unassigned-import": [
       "warn",
@@ -143,13 +129,6 @@
               {
                 "regex": "^\\.\\.?(/|$)",
                 "message": "Use the @/ alias inside src, never a relative path."
-              },
-              {
-                "group": [
-                  "@mediapipe/tasks-vision",
-                  "@mediapipe/tasks-vision/**"
-                ],
-                "message": "The MediaPipe face finder library is used only inside src/features/face-finder. Reach it through @/features/face-finder."
               }
             ]
           }
@@ -168,13 +147,6 @@
               {
                 "regex": "^\\.\\.?(/|$)",
                 "message": "Use the @/ alias inside src, never a relative path."
-              },
-              {
-                "group": [
-                  "@mediapipe/tasks-vision",
-                  "@mediapipe/tasks-vision/**"
-                ],
-                "message": "The MediaPipe face finder library is used only inside src/features/face-finder. Reach it through @/features/face-finder."
               },
               {
                 "group": [
@@ -214,13 +186,6 @@
               },
               {
                 "group": [
-                  "@mediapipe/tasks-vision",
-                  "@mediapipe/tasks-vision/**"
-                ],
-                "message": "The MediaPipe face finder library is used only inside src/features/face-finder. Reach it through @/features/face-finder."
-              },
-              {
-                "group": [
                   "@/features",
                   "@/features/**"
                 ],
@@ -255,13 +220,6 @@
               },
               {
                 "group": [
-                  "@mediapipe/tasks-vision",
-                  "@mediapipe/tasks-vision/**"
-                ],
-                "message": "The MediaPipe face finder library is used only inside src/features/face-finder. Reach it through @/features/face-finder."
-              },
-              {
-                "group": [
                   "@/features/*/**"
                 ],
                 "message": "This feature has no import rules yet, so deep @/features imports are blocked. Add an override for its folder to frontend/.oxlintrc.json, copying the capture or guided-capture block."
@@ -292,13 +250,6 @@
               {
                 "regex": "^\\.\\.?(/|$)",
                 "message": "Use the @/ alias inside src, never a relative path."
-              },
-              {
-                "group": [
-                  "@mediapipe/tasks-vision",
-                  "@mediapipe/tasks-vision/**"
-                ],
-                "message": "The MediaPipe face finder library is used only inside src/features/face-finder. Reach it through @/features/face-finder."
               },
               {
                 "group": [
@@ -336,52 +287,10 @@
               },
               {
                 "group": [
-                  "@mediapipe/tasks-vision",
-                  "@mediapipe/tasks-vision/**"
-                ],
-                "message": "The MediaPipe face finder library is used only inside src/features/face-finder. Reach it through @/features/face-finder."
-              },
-              {
-                "group": [
                   "@/features/**",
                   "!@/features/settings/**"
                 ],
                 "message": "settings is a leaf feature and imports no other feature. Move the shared code into @/lib or @/components."
-              },
-              {
-                "group": [
-                  "@/app",
-                  "@/app.*",
-                  "@/main",
-                  "@/main.*"
-                ],
-                "message": "The app and the entry are the top layer, so nothing below them imports @/app or @/main. Move the shared code into @/lib or @/components and import it from there."
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "files": [
-        "src/features/face-finder/**"
-      ],
-      "rules": {
-        "no-restricted-imports": [
-          "error",
-          {
-            "patterns": [
-              {
-                "regex": "^\\.\\.?(/|$)",
-                "message": "Use the @/ alias inside src, never a relative path."
-              },
-              {
-                "group": [
-                  "@/features/**",
-                  "!@/features/face-finder/**",
-                  "!@/features/capture"
-                ],
-                "message": "face-finder imports only its own files and the capture index, @/features/capture. Move other shared code into @/lib or @/components."
               },
               {
                 "group": [
@@ -409,13 +318,6 @@
               {
                 "regex": "^\\.\\.?(/|$)",
                 "message": "Use the @/ alias inside src, never a relative path."
-              },
-              {
-                "group": [
-                  "@mediapipe/tasks-vision",
-                  "@mediapipe/tasks-vision/**"
-                ],
-                "message": "The MediaPipe face finder library is used only inside src/features/face-finder. Reach it through @/features/face-finder."
               },
               {
                 "group": [
@@ -453,13 +355,6 @@
               },
               {
                 "group": [
-                  "@mediapipe/tasks-vision",
-                  "@mediapipe/tasks-vision/**"
-                ],
-                "message": "The MediaPipe face finder library is used only inside src/features/face-finder. Reach it through @/features/face-finder."
-              },
-              {
-                "group": [
                   "@/features/*/**"
                 ],
                 "message": "The app reaches a feature only through its index, e.g. @/features/guided-capture."
@@ -481,13 +376,6 @@
               {
                 "regex": "^\\.\\.?(/|$)",
                 "message": "Use the @/ alias inside src, never a relative path."
-              },
-              {
-                "group": [
-                  "@mediapipe/tasks-vision",
-                  "@mediapipe/tasks-vision/**"
-                ],
-                "message": "The MediaPipe face finder library is used only inside src/features/face-finder. Reach it through @/features/face-finder."
               },
               {
                 "group": [
