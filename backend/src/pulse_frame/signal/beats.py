@@ -224,6 +224,8 @@ def upstroke_midpoints(
         foot = reach + int(np.argmin(shape[reach : apex + 1]))
         if not shape[apex] > shape[foot]:
             continue
+        if not 0.5 * (shape[foot] + shape[apex]) > shape[foot]:
+            continue
         times.append(level_crossing_ms(grid, shape, foot, apex))
     return np.array(times, dtype=np.float64)
 
