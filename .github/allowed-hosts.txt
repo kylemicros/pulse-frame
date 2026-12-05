@@ -15,7 +15,6 @@ github.com
 huggingface.co
 oxc.rs
 platform.claude.com
-pulse-frame.kylemicros.workers.dev
 pyodide.org
 pypi.org
 raw.githubusercontent.com
