@@ -43,6 +43,7 @@ import {
 import { IDLE_CAMERA_LABEL, idleHeadline, OLD_IDLE_CAMERA_LINE } from '../../support/result-states';
 import { settingsPanel } from '../../support/settings';
 import { socketRecords } from '../../support/socket-recorder';
+import { trackWatch, videoDrawsOnPage, watchTrackReading } from '../../support/track-frames';
 
 type PixelReadWindow = Window & { pixelReads: { count: number } };
 
@@ -193,7 +194,7 @@ async function outlineSpan(page: Page): Promise<number> {
   return Math.max(...boxes.map((box) => box.x + box.width)) - Math.min(...boxes.map((box) => box.x));
 }
 
-test.describe('setup check before the guided run', () => {
+test.describe('setup check before the guided run where the browser cannot read frames from the camera track', () => {
   test('lists the quick check first in the idle plan', async ({ page }) => {
     await MockBackend.attach(page);
     const guided = guidedPage(page);
@@ -608,6 +609,50 @@ test.describe('setup check before the guided run', () => {
     await expect(guided.start).toHaveCount(0);
     await expect(guided.setupCheck).toHaveCount(0);
   });
+});
+
+async function openTrackCheck(page: Page, light: Light): Promise<MockBackend> {
+  const backend = await MockBackend.attach(page, 'browser', 'camera track');
+  await watchTrackReading(page);
+  await installLitCamera(page, light);
+  await recordTextOf(page, 'setup-prompt');
+  backend.setScene(faceScene());
+  await openGuidedRun(page);
+  await guidedPage(page).start.click();
+  await expect.poll(() => backend.frames.length).toBeGreaterThan(1);
+  return backend;
+}
+
+async function expectReadFromTrack(page: Page): Promise<void> {
+  expect((await trackWatch(page)).processorAttempts, 'track processors made').toBeGreaterThanOrEqual(1);
+  expect(await videoDrawsOnPage(page), 'video frames drawn on the page').toBe(0);
+}
+
+const TRACK_LIGHT_PROBLEMS = ['behind', 'dark', 'bright'] as const;
+
+test.describe('setup check light on camera frames read from the camera track', () => {
+  test('reads Light as Good from an evenly lit frame read from the track and never says the room is too dark', async ({
+    page,
+  }) => {
+    await openTrackCheck(page, 'even');
+
+    await expectRows(page, []);
+
+    await expectReadFromTrack(page);
+    expect((await promptChanges(page)).map((change) => change.problem), 'prompts shown').not.toContain('dark');
+  });
+
+  for (const light of TRACK_LIGHT_PROBLEMS) {
+    test(`prompts "${SETUP_PROMPTS[light].prompt}" from a ${light} frame read from the track`, async ({ page }) => {
+      const guided = guidedPage(page);
+      await openTrackCheck(page, light);
+
+      await expect(guided.setupPrompt).toHaveText(startsWith(SETUP_PROMPTS[light].prompt));
+      await expect(guided.setupRow('Light').getByText('Not yet', { exact: true })).toBeVisible();
+
+      await expectReadFromTrack(page);
+    });
+  }
 });
 
 test.describe('setup check with reduced motion', () => {

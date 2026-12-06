@@ -59,6 +59,7 @@ export default defineConfig(({ command, isPreview }) => {
       strictPort: true,
     },
     preview: {
+      headers: { 'Content-Security-Policy': policy(null) },
       host: '127.0.0.1',
       port: 4173,
       strictPort: true,

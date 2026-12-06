@@ -5,10 +5,15 @@ import {
   createFrameCanvas,
   encodeFrame,
   FRAME_CAPTURE_FAILED,
+  FRAME_WIDTH,
+  LIGHT_HEIGHT,
+  LIGHT_WIDTH,
   openCamera,
   START_FAILED,
   stopCamera,
+  TrackFrameReader,
   VideoFrameClock,
+  type TrackFrame,
 } from "@/features/capture"
 import { plainError } from "@/features/guided-capture/lib/run-copy"
 import {
@@ -24,8 +29,6 @@ import { PATCH_NAMES, type FrameMessage, type ServerMessage } from "@/lib/socket
 import { FRAME_SPACING_MS, STREAM_URL, StreamClient } from "@/lib/socket/stream-client"
 
 const VIDEO_NOT_READY_RETRY_MS = 50
-const LIGHT_WIDTH = 160
-const LIGHT_HEIGHT = 120
 
 function createLightCanvas(): HTMLCanvasElement {
   const canvas = document.createElement("canvas")
@@ -53,6 +56,9 @@ export class MonitorSession {
   private holdTimer: number | undefined = undefined
   private readonly trackWatch = new AbortController()
   private readonly frameClock: VideoFrameClock
+  private trackReader: TrackFrameReader | null = null
+  private trackFrameSeen = false
+  private trackLight: ImageBitmap | null = null
 
   constructor(video: HTMLVideoElement, emit: (event: SessionEvent) => void) {
     this.video = video
@@ -98,7 +104,9 @@ export class MonitorSession {
     if (this.ended) {
       return
     }
-    this.frameClock.start()
+    if (!this.readTrack(stream)) {
+      this.frameClock.start()
+    }
     this.emit({ type: "running" })
     this.client = new StreamClient(STREAM_URL, {
       onOpen: () => this.opened(),
@@ -110,6 +118,60 @@ export class MonitorSession {
     this.client.connect()
   }
 
+  private readTrack(stream: MediaStream): boolean {
+    const [track] = stream.getVideoTracks()
+    if (track === undefined || !TrackFrameReader.supported()) {
+      return false
+    }
+    const reader = new TrackFrameReader(track, {
+      onFrame: (frame) => this.trackFrame(frame),
+      onFailed: () => this.trackFailed(),
+    })
+    try {
+      reader.start()
+    } catch {
+      return false
+    }
+    this.trackReader = reader
+    return true
+  }
+
+  private trackFrame(frame: TrackFrame): void {
+    this.trackFrameSeen = true
+    if (this.ended) {
+      frame.light?.close()
+      return
+    }
+    if (!this.stampRises(frame.captureMs)) {
+      frame.light?.close()
+      this.scheduled = false
+      this.pump(0)
+      return
+    }
+    this.keepTrackLight(frame.light)
+    this.deliver(frame.message, frame.captureMs, performance.now())
+  }
+
+  private trackFailed(): void {
+    this.trackReader = null
+    this.keepTrackLight(null)
+    if (this.ended) {
+      return
+    }
+    if (this.trackFrameSeen) {
+      this.finish(FRAME_CAPTURE_FAILED)
+      return
+    }
+    this.scheduled = false
+    this.frameClock.start()
+    this.pump(0)
+  }
+
+  private keepTrackLight(light: ImageBitmap | null): void {
+    this.trackLight?.close()
+    this.trackLight = light
+  }
+
   private finish(error: AppError | null): void {
     if (this.ended) {
       return
@@ -118,6 +180,8 @@ export class MonitorSession {
     this.endSetupCheck()
     globalThis.clearTimeout(this.pumpTimer)
     globalThis.clearTimeout(this.holdTimer)
+    this.trackReader?.stop()
+    this.trackReader = null
     this.frameClock.stop()
     this.trackWatch.abort()
     this.client?.close()
@@ -157,6 +221,7 @@ export class MonitorSession {
 
   endSetupCheck(): void {
     this.checking = false
+    this.keepTrackLight(null)
     this.lightCanvas.width = 0
     this.lightCanvas.height = 0
   }
@@ -168,7 +233,7 @@ export class MonitorSession {
     }
     return {
       face: true,
-      spanPx: (box.right - box.left) * this.canvas.width,
+      spanPx: (box.right - box.left) * FRAME_WIDTH,
       moving: message.moving,
       light: this.lightOf(box),
     }
@@ -176,14 +241,20 @@ export class MonitorSession {
 
   private lightOf(box: FaceBox): FrameLight | null {
     const context = this.lightContext
-    if (context === null) {
-      return null
-    }
+    const source = this.trackReader === null ? this.canvas : this.trackLight
+    this.trackLight = null
     try {
-      context.drawImage(this.canvas, 0, 0, LIGHT_WIDTH, LIGHT_HEIGHT)
+      if (context === null || source === null) {
+        return null
+      }
+      context.drawImage(source, 0, 0, LIGHT_WIDTH, LIGHT_HEIGHT)
       return lightIn(context.getImageData(0, 0, LIGHT_WIDTH, LIGHT_HEIGHT).data, LIGHT_WIDTH, LIGHT_HEIGHT, box)
     } catch {
       return null
+    } finally {
+      if (source instanceof ImageBitmap) {
+        source.close()
+      }
     }
   }
 
@@ -196,8 +267,12 @@ export class MonitorSession {
     return !this.ended && !this.scheduled && this.inFlightT === null && this.client !== null && this.client.isOpen()
   }
 
+  private stampRises(captureMs: number): boolean {
+    return Math.floor(captureMs) > Math.floor(this.lastStampMs)
+  }
+
   private cameraFrame(frameMs: number): void {
-    if (!this.canStart() || Math.floor(frameMs) <= Math.floor(this.lastStampMs)) {
+    if (!this.canStart() || !this.stampRises(frameMs)) {
       return
     }
     this.scheduled = true
@@ -205,6 +280,10 @@ export class MonitorSession {
   }
 
   private pump(minimumWaitMs: number): void {
+    if (this.trackReader !== null) {
+      this.nextTrackFrame()
+      return
+    }
     if (this.frameClock.supported() || !this.canStart()) {
       return
     }
@@ -213,6 +292,14 @@ export class MonitorSession {
     const wait = Math.max(minimumWaitMs, Math.ceil(spacing), 0)
     globalThis.clearTimeout(this.pumpTimer)
     this.pumpTimer = globalThis.setTimeout(() => this.sendTimedFrame(), wait)
+  }
+
+  private nextTrackFrame(): void {
+    if (this.trackReader === null || !this.canStart()) {
+      return
+    }
+    this.scheduled = true
+    this.trackReader.next(this.checking)
   }
 
   private sendTimedFrame(): void {

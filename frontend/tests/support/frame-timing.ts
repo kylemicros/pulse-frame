@@ -226,6 +226,12 @@ export async function recordFrameTiming(
   );
 }
 
+export async function withoutTrackProcessor(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(globalThis, 'MediaStreamTrackProcessor');
+  });
+}
+
 export function shapeNextCameraFrame(page: Page, next: NextFrame): Promise<void> {
   return page.evaluate((shape) => {
     (globalThis as unknown as TimingWindow).frameTiming.next = shape;

@@ -14,7 +14,9 @@ import {
   spyOnCamera,
   stoppedTrackIds,
   unhandledRejections,
+  unplugVideoTracks,
 } from '../../support/page-helpers';
+import { prepareTrackSession, startTrackSession, trackWatch } from '../../support/track-frames';
 
 const START_FAILED = {
   message: "Starting the camera hit something this page didn't expect, so it stopped cleanly.",
@@ -63,6 +65,32 @@ test.describe('camera', () => {
     await expect.poll(() => streaming.closedBy).toBe('page');
     expect(backend.openConnections()).toHaveLength(0);
     await expectCameraOff(page);
+  });
+
+  test('shows the plain CAMERA_LOST text, offers Start again and ends the frame worker when the camera track ends while frames are read from it', async ({
+    page,
+  }) => {
+    const backend = await prepareTrackSession(page);
+    await spyOnCamera(page);
+    await recordUnhandledRejections(page);
+    const guided = guidedPage(page);
+    await startTrackSession(page, backend);
+    const [streaming] = backend.openConnections();
+
+    await unplugVideoTracks(page);
+
+    await expectQuietRef(
+      guided.main,
+      'The camera dropped out mid-run. It was unplugged, switched off or grabbed by another app.',
+      'CAMERA_LOST',
+    );
+    await expect(guided.main.getByText('Ref: FRAME_CAPTURE_FAILED', { exact: true })).toHaveCount(0);
+    await expect(guided.startAgain).toBeVisible();
+    await expect.poll(() => streaming.closedBy).toBe('page');
+    expect(backend.openConnections()).toHaveLength(0);
+    await expectCameraOff(page);
+    await expect.poll(async () => (await trackWatch(page)).workersEnded, 'frame workers ended').toBeGreaterThanOrEqual(1);
+    expect(await unhandledRejections(page)).toEqual([]);
   });
 
   test('shows the plain CAMERA_IN_USE text when the camera fails with AbortError', async ({ page }) => {

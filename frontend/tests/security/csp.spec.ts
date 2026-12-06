@@ -78,6 +78,40 @@ test.describe('content security policy', () => {
     expect(await cspViolations(page)).toEqual([]);
     expect(errors).toEqual([]);
   });
+
+  test('serves the built preview page with the built policy as a Content-Security-Policy header', async ({ request }) => {
+    const url = site?.url ?? '';
+    expect(url).not.toBe('');
+
+    const response = await request.get(url);
+
+    const header = response.headers()['content-security-policy'] ?? '';
+    expect(header, 'the preview policy header').not.toBe('');
+    expect(parsePolicy(header)).toEqual(sortedPolicy(BUILT_POLICY));
+  });
+
+  test('starts the frame worker from the built page with no content security policy violation, its script served under the built policy', async ({
+    page,
+    request,
+  }) => {
+    const errors = collectPageErrors(page);
+    await recordCspViolations(page);
+    const backend = await MockBackend.attach(page, 'browser', 'camera track');
+    const url = site?.url ?? '';
+    expect(url).not.toBe('');
+
+    await page.goto(url);
+    await guidedPage(page).start.click();
+    await expect.poll(() => page.workers().length, 'frame workers started').toBeGreaterThan(0);
+    await expect.poll(() => backend.frames.length).toBeGreaterThan(3);
+
+    const [worker] = page.workers();
+    expect(new URL(worker.url()).origin, 'the frame worker origin').toBe(new URL(url).origin);
+    const script = await request.get(worker.url());
+    expect(parsePolicy(script.headers()['content-security-policy'] ?? '')).toEqual(sortedPolicy(BUILT_POLICY));
+    expect(await cspViolations(page)).toEqual([]);
+    expect(errors).toEqual([]);
+  });
 });
 
 test.describe('dev server content security policy', () => {
@@ -114,6 +148,29 @@ test.describe('dev server content security policy', () => {
     await expect(guidedPage(page).start).toBeVisible();
     await expect.poll(() => reloadMessages.some((message) => message.includes('"connected"'))).toBe(true);
 
+    expect(await cspViolations(page)).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  test('starts the frame worker on the dev page with no content security policy violation, its script served under the dev policy', async ({
+    page,
+    request,
+    baseURL,
+  }) => {
+    const errors = collectPageErrors(page);
+    await recordCspViolations(page);
+    const backend = await MockBackend.attach(page, 'browser', 'camera track');
+
+    await page.goto('/');
+    await guidedPage(page).start.click();
+    await expect.poll(() => page.workers().length, 'frame workers started').toBeGreaterThan(0);
+    await expect.poll(() => backend.frames.length).toBeGreaterThan(3);
+
+    const [worker] = page.workers();
+    expect(new URL(worker.url()).origin, 'the frame worker origin').toBe(new URL(baseURL ?? '').origin);
+    const script = await request.get(worker.url());
+    const policy = parsePolicy(script.headers()['content-security-policy'] ?? '');
+    expect(withoutNonces(policy)).toEqual(sortedPolicy(DEV_POLICY_WITHOUT_NONCE));
     expect(await cspViolations(page)).toEqual([]);
     expect(errors).toEqual([]);
   });

@@ -46,7 +46,7 @@ async function sendsWhileMeasuring(page: Page, backend: MockBackend): Promise<nu
   return (await frameSends(page)).map((send) => send.at).filter((at) => at >= from && at < to);
 }
 
-test.describe('frame pacing', () => {
+test.describe('frame pacing where the browser cannot read frames from the camera track', () => {
   for (const [callbacks, how] of [
     ['capture time', 'with the video frame callback'],
     ['none', 'without the video frame callback'],

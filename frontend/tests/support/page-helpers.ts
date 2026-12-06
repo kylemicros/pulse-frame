@@ -88,7 +88,10 @@ type ViewWindow = Window & { cameraView: { current: CameraView } };
 
 const CAMERA_CADENCE_MS = 33;
 
-export type CadenceWindow = Window & { cameraCadence: (stream: MediaStream, paint: () => void) => void };
+export type CadenceWindow = Window & {
+  cameraCadence: (stream: MediaStream, paint: () => void) => void;
+  cameraPresents: number[];
+};
 
 export async function installCameraCadence(page: Page): Promise<void> {
   await page.addInitScript((frameMs) => {
@@ -98,6 +101,8 @@ export async function installCameraCadence(page: Page): Promise<void> {
     const onRealClock = String(globalThis.setInterval).includes('[native code]');
     const every = globalThis.setInterval.bind(globalThis);
     const stop = globalThis.clearInterval.bind(globalThis);
+    const presents: number[] = [];
+    Object.defineProperty(globalThis, 'cameraPresents', { value: presents });
     Object.defineProperty(globalThis, 'cameraCadence', {
       value: (stream: MediaStream, paint: () => void) => {
         if (!onRealClock) {
@@ -105,6 +110,7 @@ export async function installCameraCadence(page: Page): Promise<void> {
         }
         const tracks = stream.getVideoTracks() as Array<MediaStreamTrack & { requestFrame?: () => void }>;
         const present = () => {
+          presents.push(performance.now());
           paint();
           for (const track of tracks) {
             track.requestFrame?.();
@@ -378,6 +384,17 @@ export function endVideoTracks(page: Page): Promise<void> {
   return page.evaluate(() => {
     for (const stream of (globalThis as unknown as CameraWindow).cameraSpy.streams) {
       for (const track of stream.getVideoTracks()) {
+        track.dispatchEvent(new Event('ended'));
+      }
+    }
+  });
+}
+
+export function unplugVideoTracks(page: Page): Promise<void> {
+  return page.evaluate(() => {
+    for (const stream of (globalThis as unknown as CameraWindow).cameraSpy.streams) {
+      for (const track of stream.getVideoTracks()) {
+        track.stop();
         track.dispatchEvent(new Event('ended'));
       }
     }
