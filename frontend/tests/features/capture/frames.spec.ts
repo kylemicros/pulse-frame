@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { expectQuietRef, guidedPage, startCheck, startRun } from '../../support/guided-page';
 import { JPEG_CAP_BYTES, jpegQuality, jpegSize } from '../../support/jpeg';
 import { MockBackend } from '../../support/mock-backend';
+import { FRAME_SOURCES, startRunReading } from '../../support/track-frames';
 import {
   cameraTrackStates,
   encodeEveryFrameOverCap,
@@ -20,28 +21,31 @@ const AWAY_MS = 30000;
 const VIEW_SETTLE_MS = 500;
 
 test.describe('captured frames', () => {
-  test('sends each frame as a rising little endian capture time followed by a 640 x 480 JPEG', async ({ page }) => {
-    const backend = await MockBackend.attach(page);
+  for (const source of FRAME_SOURCES) {
+    test(`sends each frame as a rising little endian capture time followed by a 640 x 480 JPEG, reading the ${source}`, async ({
+      page,
+    }) => {
+      const backend = await startRunReading(page, source);
 
-    await startRun(page, backend);
-    await waitForMoreFrames(backend, 6);
-    const nowInPage = await page.evaluate(() => performance.now());
+      await waitForMoreFrames(backend, 6);
+      const nowInPage = await page.evaluate(() => performance.now());
 
-    const [streaming] = backend.openConnections();
-    const frames = backend.framesOn(streaming.id);
-    expect(frames.length).toBeGreaterThanOrEqual(6);
-    expect(backend.textMessages).toEqual([]);
-    for (const [index, frame] of frames.entries()) {
-      expect(Number.isFinite(frame.captureMs)).toBe(true);
-      expect(frame.captureMs).toBeGreaterThan(0);
-      expect(frame.captureMs).toBeLessThanOrEqual(nowInPage);
-      if (index > 0) {
-        expect(frame.captureMs).toBeGreaterThan(frames[index - 1].captureMs);
+      const [streaming] = backend.openConnections();
+      const frames = backend.framesOn(streaming.id);
+      expect(frames.length).toBeGreaterThanOrEqual(6);
+      expect(backend.textMessages).toEqual([]);
+      for (const [index, frame] of frames.entries()) {
+        expect(Number.isFinite(frame.captureMs)).toBe(true);
+        expect(frame.captureMs).toBeGreaterThan(0);
+        expect(frame.captureMs).toBeLessThanOrEqual(nowInPage);
+        if (index > 0) {
+          expect(frame.captureMs).toBeGreaterThan(frames[index - 1].captureMs);
+        }
+        expect([frame.jpeg[0], frame.jpeg[1]]).toEqual([0xff, 0xd8]);
+        expect(jpegSize(frame.jpeg)).toEqual({ width: 640, height: 480 });
       }
-      expect([frame.jpeg[0], frame.jpeg[1]]).toEqual([0xff, 0xd8]);
-      expect(jpegSize(frame.jpeg)).toEqual({ width: 640, height: 480 });
-    }
-  });
+    });
+  }
 
   test("sends rising whole ms capture times from the browser's own frame callback on the real clock", async ({ page }) => {
     const backend = await MockBackend.attach(page, 'browser');
@@ -84,18 +88,21 @@ test.describe('captured frames', () => {
     expect(shownAt - hiddenAt).toBeGreaterThanOrEqual(AWAY_MS);
   });
 
-  test('encodes every frame at JPEG quality 95 and keeps it under the 204,800 byte cap', async ({ page }) => {
-    const backend = await MockBackend.attach(page);
+  for (const source of FRAME_SOURCES) {
+    test(`encodes every frame at JPEG quality 95 and keeps it under the 204,800 byte cap, reading the ${source}`, async ({
+      page,
+    }) => {
+      const backend = await startRunReading(page, source);
 
-    await startRun(page, backend);
-    await waitForMoreFrames(backend, 6);
+      await waitForMoreFrames(backend, 6);
 
-    expect(backend.frames.length).toBeGreaterThanOrEqual(6);
-    for (const frame of backend.frames) {
-      expect(jpegQuality(frame.jpeg), 'the quality the frame was encoded at').toBe(95);
-      expect(frame.jpeg.length).toBeLessThanOrEqual(JPEG_CAP_BYTES);
-    }
-  });
+      expect(backend.frames.length).toBeGreaterThanOrEqual(6);
+      for (const frame of backend.frames) {
+        expect(jpegQuality(frame.jpeg), 'the quality the frame was encoded at').toBe(95);
+        expect(frame.jpeg.length).toBeLessThanOrEqual(JPEG_CAP_BYTES);
+      }
+    });
+  }
 
   test('re-encodes a frame that would pass the 204,800 byte cap at a lower quality and never sends it over the cap', async ({
     page,

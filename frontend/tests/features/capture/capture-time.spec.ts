@@ -102,7 +102,7 @@ const FIELDS: Array<{ callbacks: FrameCallbacks; title: string; field: Field }> 
 
 const captureTime: Field = (callback) => callback.captureTime;
 
-test.describe('frame capture time', () => {
+test.describe('frame capture time where the browser cannot read frames from the camera track', () => {
   for (const { callbacks, title, field } of FIELDS) {
     test(`stamps each frame drawn in its frame callback with ${title}, moved by the lowest clock offset seen so far`, async ({
       page,

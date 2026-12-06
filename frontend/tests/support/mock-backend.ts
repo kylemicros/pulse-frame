@@ -1,7 +1,9 @@
 import { performance } from 'node:perf_hooks';
 import type { Page, WebSocketRoute } from '@playwright/test';
-import { recordFrameTiming, type FrameCallbacks } from './frame-timing';
+import { recordFrameTiming, withoutTrackProcessor, type FrameCallbacks } from './frame-timing';
 import { recordSockets, STREAM_URL } from './socket-recorder';
+
+export type FrameSource = 'video element' | 'camera track';
 
 export { STREAM_URL };
 
@@ -216,7 +218,14 @@ export class MockBackend {
   readonly sentDuplicates: SentDuplicate[] = [];
   private readonly routes = new Map<number, WebSocketRoute>();
 
-  static async attach(page: Page, camera: FrameCallbacks = 'capture time'): Promise<MockBackend> {
+  static async attach(
+    page: Page,
+    camera: FrameCallbacks = 'capture time',
+    frames: FrameSource = 'video element',
+  ): Promise<MockBackend> {
+    if (frames === 'video element') {
+      await withoutTrackProcessor(page);
+    }
     await recordFrameTiming(page, camera);
     await recordSockets(page);
     const backend = new MockBackend();

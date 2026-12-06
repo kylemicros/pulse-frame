@@ -4,42 +4,44 @@ import { advanceRun, advanceRunUntil, guidedPage, pushAndConfirm, startRun } fro
 import { waitForMoreFrames } from '../support/page-helpers';
 import { cspViolations, recordCspViolations } from '../support/built-preview';
 import { guardOutbound } from '../support/outbound';
+import { FRAME_SOURCES, startRunReading } from '../support/track-frames';
 
 const PAGE_ORIGIN = 'http://127.0.0.1:5173';
 
 test.describe('data stays on this machine', () => {
-  test('sends frames and readings only to the local backend socket', async ({ page }) => {
-    const strayStreams: string[] = [];
-    const realSockets: string[] = [];
-    const outbound = await guardOutbound(page, PAGE_ORIGIN);
-    await recordCspViolations(page);
-    page.on('websocket', (socket) => realSockets.push(socket.url()));
-    await page.routeWebSocket(
-      (url) => url.href !== STREAM_URL && url.host !== '127.0.0.1:5173',
-      (ws) => {
-        strayStreams.push(ws.url());
-        void ws.close({ code: 1008 });
-      },
-    );
-    const backend = await MockBackend.attach(page);
-    const guided = guidedPage(page);
+  for (const source of FRAME_SOURCES) {
+    test(`sends frames and readings only to the local backend socket, reading the ${source}`, async ({ page }) => {
+      const strayStreams: string[] = [];
+      const realSockets: string[] = [];
+      const outbound = await guardOutbound(page, PAGE_ORIGIN);
+      await recordCspViolations(page);
+      page.on('websocket', (socket) => realSockets.push(socket.url()));
+      await page.routeWebSocket(
+        (url) => url.href !== STREAM_URL && url.host !== '127.0.0.1:5173',
+        (ws) => {
+          strayStreams.push(ws.url());
+          void ws.close({ code: 1008 });
+        },
+      );
+      const guided = guidedPage(page);
+      const backend = await startRunReading(page, source);
 
-    await startRun(page, backend);
-    await expect(guided.outlines).toHaveCount(3);
-    backend.pushReading({ bpm: 73.3, quality_db: 9.4, state: 'ok' });
-    await expect(guided.liveReadings.getByText(/^(73\.3|73)$/)).toBeVisible();
-    await waitForMoreFrames(backend, 5);
-    await guided.stop.click();
-    await expect(guided.startAgain).toBeVisible();
+      await expect(guided.outlines).toHaveCount(3);
+      backend.pushReading({ bpm: 73.3, quality_db: 9.4, state: 'ok' });
+      await expect(guided.liveReadings.getByText(/^(73\.3|73)$/)).toBeVisible();
+      await waitForMoreFrames(backend, 5);
+      await guided.stop.click();
+      await expect(guided.startAgain).toBeVisible();
 
-    expect(backend.connections.length).toBeGreaterThan(0);
-    expect(backend.connections.every((connection) => connection.closedAt !== null)).toBe(true);
-    expect(strayStreams).toEqual([]);
-    expect(realSockets.filter((url) => new URL(url).host !== '127.0.0.1:5173')).toEqual([]);
-    expect(outbound.seen).toEqual([]);
-    expect(outbound.stopped).toEqual([]);
-    expect(await cspViolations(page)).toEqual([]);
-  });
+      expect(backend.connections.length).toBeGreaterThan(0);
+      expect(backend.connections.every((connection) => connection.closedAt !== null)).toBe(true);
+      expect(strayStreams).toEqual([]);
+      expect(realSockets.filter((url) => new URL(url).host !== '127.0.0.1:5173')).toEqual([]);
+      expect(outbound.seen).toEqual([]);
+      expect(outbound.stopped).toEqual([]);
+      expect(await cspViolations(page)).toEqual([]);
+    });
+  }
 
   test('keeps guided run readings in page memory: no storage writes and nothing sent but frames', async ({ page }) => {
     const sameOriginSends: string[] = [];
