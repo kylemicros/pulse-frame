@@ -5,11 +5,14 @@ from dataclasses import dataclass
 
 import anyio
 import anyio.to_thread
+import numpy as np
 from fastapi import FastAPI, WebSocket
 from fastapi.telemetry import TelemetryConfig
+from numpy.typing import NDArray
 from starlette.types import Message as AsgiMessage
 from starlette.websockets import WebSocketDisconnect
 
+from pulse_frame.monitor.cell_probe import CellProbe
 from pulse_frame.monitor.processor import FrameProcessor, FrameResult
 from pulse_frame.signal.errors import SignalError
 from pulse_frame.signal.live import LiveHrv
@@ -22,6 +25,7 @@ from pulse_frame.stream.beat_signal import (
     close_line_args,
     second_line_args,
 )
+from pulse_frame.stream.cell_signal import CELL_SIGNAL_CLOSE_FORMAT, cell_close_args
 from pulse_frame.stream.errors import FrameRejectedError, WireCode, is_wire_code
 from pulse_frame.stream.frames import (
     capture_ms,
@@ -95,6 +99,7 @@ class Processed:
     result: FrameResult
     waveform: list[tuple[float, float]] | None
     hrv: Message | None = None
+    cell_failure: str | None = None
 
 
 def process_frame(
@@ -104,19 +109,34 @@ def process_frame(
     timestamp_ms: int,
     reading_due: bool,
     line_due: bool = False,
+    cells: CellProbe | None = None,
 ) -> Processed:
     rgb = jpeg_rgb(jpeg)
     result = processor.process(rgb, timestamp_ms)
     live.add(timestamp_ms, result.colours, moving=result.moving)
+    cell_failure = None
+    if cells is not None and result.colours is not None:
+        cell_failure = probe_cells(cells, rgb, timestamp_ms, result)
     if line_due:
         warm_line_readings(live)
     if not reading_due:
-        return Processed(result, None)
+        return Processed(result, None, cell_failure=cell_failure)
     return Processed(
         result,
         processor.waveform(),
         hrv_message(timestamp_ms, live.summary(), live.no_reading()),
+        cell_failure,
     )
+
+
+def probe_cells(
+    cells: CellProbe, rgb: NDArray[np.uint8], timestamp_ms: int, result: FrameResult
+) -> str | None:
+    try:
+        cells.add(rgb, timestamp_ms, result)
+    except (VisionError, SignalError) as error:
+        return error.code
+    return None
 
 
 def warm_line_readings(live: LiveHrv) -> None:
@@ -144,6 +164,7 @@ class StreamSession:
         self._clock = clock
         self._admission = FrameAdmission()
         self._pacer = FramePacer() if diagnostics else None
+        self._cells = CellProbe() if diagnostics else None
         self._last_reading_ms: int | None = None
         self._last_state: ReadingState | None = None
 
@@ -192,6 +213,7 @@ class StreamSession:
                 timestamp_ms,
                 reading_due,
                 line_due,
+                self._cells,
             )
         except (VisionError, SignalError) as error:
             if line_due:
@@ -201,7 +223,13 @@ class StreamSession:
             log.info("event=frame_failed code=%s sent=%s", error.code, code)
             return [error_message(code)]
         self._hand_over(timestamp_ms, arrival_s, processed.result)
+        if processed.cell_failure is not None:
+            self._turn_cells_off(processed.cell_failure)
         return self._replies(timestamp_ms, processed)
+
+    def _turn_cells_off(self, code: str) -> None:
+        self._cells = None
+        log.info("event=cell_probe_failed code=%s", code)
 
     def _hand_over(
         self, timestamp_ms: int, arrival_s: float, result: FrameResult | None
@@ -221,11 +249,12 @@ class StreamSession:
         log.info(BEAT_SIGNAL_FORMAT, *second_line_args(pace, self._live, timestamp_ms))
 
     def _log_close(self) -> None:
-        if self._pacer is None:
-            return
-        args = close_line_args(self._live)
-        if args is not None:
-            log.info(BEAT_SIGNAL_CLOSE_FORMAT, *args)
+        if self._pacer is not None:
+            args = close_line_args(self._live)
+            if args is not None:
+                log.info(BEAT_SIGNAL_CLOSE_FORMAT, *args)
+        if self._cells is not None:
+            log.info(CELL_SIGNAL_CLOSE_FORMAT, *cell_close_args(self._cells.summary()))
 
     def _reading_due(self, timestamp_ms: int) -> bool:
         last = self._last_reading_ms
