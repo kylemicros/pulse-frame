@@ -52,7 +52,11 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument(
         "--diagnostics",
         action="store_true",
-        help="log one beat_signal line of numbers per second of each session",
+        help=(
+            "log one beat_signal line of numbers per second of each session,"
+            " and measure finer skin cells for one cell_signal_close line"
+            " of aggregates when it ends"
+        ),
     )
     return parser.parse_args(argv)
 
