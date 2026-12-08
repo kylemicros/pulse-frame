@@ -8,13 +8,14 @@ from pulse_frame.monitor.cell_probe import CellProbe
 from pulse_frame.signal.live import LiveHrv
 from pulse_frame.signal.summary import SAMPLE_HOLE_MS
 from pulse_frame.stream.replies import hrv_message
+from pulse_frame.vision.motion import REFERENCE_FRAME_MS
 from tests.frames import SEED
 from tests.monitor.cell_faces import painted_frames
 
 RUN_S = 70.0
 BPM = 72.0
 READING_INTERVAL_MS = 1_000
-P99_LIMIT_MS = 20.0
+FRAME_INTERVAL_MS = REFERENCE_FRAME_MS
 SIDES_PX = (10, 14, 20)
 
 
@@ -75,5 +76,5 @@ def test_with_cells_on_the_frame_cost_stays_low_and_inside_the_hole() -> None:
     )
     print(shown)
     assert all(count >= 1 for count in compared.values()), shown
-    assert p99 <= P99_LIMIT_MS, shown
+    assert p99 <= FRAME_INTERVAL_MS, shown
     assert worst <= SAMPLE_HOLE_MS, shown
